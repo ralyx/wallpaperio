@@ -9,6 +9,7 @@ mod game_mode;
 mod ipc;
 mod media_server;
 mod monitors;
+mod native_renderer;
 mod startup;
 mod telemetry;
 mod tray;
@@ -107,20 +108,30 @@ enum AppEvent {
         ok: bool,
         should_quit: bool,
     },
+    NativeEv(native_renderer::NativeEvent),
+}
+
+enum WallpaperBackend {
+    Native,
+    WebView(WebViewPanel),
 }
 
 struct WallpaperHost {
     key: String, // monitor.id or SPAN_KEY
     hwnd: HWND,
-    panel: WebViewPanel,
+    backend: WallpaperBackend,
     ready: bool,
     last_state: PlaybackState,
+    width: u32,
+    height: u32,
 }
 
 struct AppState {
     config: AppConfig,
     server: MediaServer,
-    env: ICoreWebView2Environment,
+    env: Option<ICoreWebView2Environment>,
+    native_engine: Option<native_renderer::NativeEngine>,
+    native_fallback_sources: HashSet<String>,
     control_hwnd: HWND,
     control_panel: Option<WebViewPanel>,
     tray: Option<TrayIcon>,
@@ -179,6 +190,7 @@ fn run_smoke_test() -> Result<()> {
     let power = query_power_state();
     let cfg = AppConfig::load();
     let mem = telemetry::sample_process_tree_memory();
+    let (native_d3d11_ok, native_adapter) = native_renderer::probe_d3d11_support();
 
     let report = serde_json::json!({
         "ok": !monitors.is_empty() && http_ok,
@@ -187,6 +199,8 @@ fn run_smoke_test() -> Result<()> {
         "desktop_mode": desktop_mode,
         "http_server_port": server.port,
         "http_health_ok": http_ok,
+        "native_d3d11_ok": native_d3d11_ok,
+        "native_adapter": native_adapter,
         "active_windows_scanned": windows_scanned,
         "d3d_fullscreen_notification": d3d_fullscreen,
         "power_on_battery": power.on_battery,
@@ -265,7 +279,6 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
     let _ = set_start_with_windows(config.general.start_with_windows);
 
     let server = MediaServer::start()?;
-    let env = create_shared_environment(config.performance.hardware_acceleration)?;
     let monitors = enumerate_monitors();
     let power_state = query_power_state();
     let running_processes = list_running_processes();
@@ -323,10 +336,35 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
         initial_states.insert(m.id.clone(), MonitorRunState::default());
     }
 
+    let tx_native = event_tx.clone();
+    let native_hwnd_raw = control_hwnd.0 as isize;
+    let native_engine = match native_renderer::NativeEngine::start(
+        config.performance.hardware_acceleration,
+        move |ev| {
+            let _ = tx_native.send(AppEvent::NativeEv(ev));
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(native_hwnd_raw as *mut _)),
+                    WM_APP_DRAIN_EVENTS,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        },
+    ) {
+        Ok(eng) => Some(eng),
+        Err(e) => {
+            warn!("Native D3D11 engine unavailable; using WebView2 renderer: {e:#}");
+            None
+        }
+    };
+
     let mut app = Box::new(AppState {
         config,
         server,
-        env,
+        env: None,
+        native_engine,
+        native_fallback_sources: HashSet::new(),
         control_hwnd,
         control_panel: None,
         tray: None,
@@ -405,7 +443,9 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
     app.gm_stop.store(true, Ordering::Relaxed);
     youtube::cancel_active_process(&app.yt_cancel_flag, &app.yt_active_pid);
     app.wallpaper_hosts.clear();
+    app.native_engine.take();
     app.control_panel.take();
+    app.env.take();
     app.tray.take();
     restore_system_wallpaper();
 
@@ -418,15 +458,42 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
 }
 
 impl AppState {
+    fn ensure_webview_env(&mut self) -> Result<ICoreWebView2Environment> {
+        if let Some(ref env) = self.env {
+            return Ok(env.clone());
+        }
+        let env = create_shared_environment(self.config.performance.hardware_acceleration)?;
+        self.env = Some(env.clone());
+        Ok(env)
+    }
+
+    fn release_webview_env_if_unused(&mut self) {
+        let any_wv_host = self
+            .wallpaper_hosts
+            .iter()
+            .any(|h| matches!(h.backend, WallpaperBackend::WebView(_)));
+        if self.control_panel.is_none() && !any_wv_host {
+            self.env.take();
+        }
+    }
+
     fn ensure_control_panel(&mut self) {
         if self.control_panel.is_some() {
             return;
         }
+        let env = match self.ensure_webview_env() {
+            Ok(e) => e,
+            Err(e) => {
+                error!("Failed to initialize WebView2 environment: {e:#}");
+                self.last_error = Some(format!("WebView2 environment error: {e}"));
+                return;
+            }
+        };
         let ui_url = self.server.ui_url();
         let tx_ui = self.event_tx.clone();
         let ctrl_hwnd_raw = self.control_hwnd.0 as isize;
         match WebViewPanel::create(
-            &self.env,
+            &env,
             self.control_hwnd,
             &ui_url,
             (255, 13, 15, 20),
@@ -494,7 +561,45 @@ impl AppState {
         s.session_locked = self.session_locked;
     }
 
+    fn detach_native_surfaces(&self) {
+        if let Some(ref eng) = self.native_engine {
+            for h in &self.wallpaper_hosts {
+                if matches!(h.backend, WallpaperBackend::Native) {
+                    eng.remove_surface(&h.key);
+                }
+            }
+        }
+    }
+
+    fn create_webview_host_panel(&mut self, key: &str, hwnd: HWND) -> Result<WebViewPanel> {
+        let env = self.ensure_webview_env()?;
+        let url = self.server.renderer_url(key);
+        let tx_r = self.event_tx.clone();
+        let ctrl_raw = self.control_hwnd.0 as isize;
+        WebViewPanel::create(
+            &env,
+            hwnd,
+            &url,
+            (255, 10, 10, 14),
+            true,
+            move |msg| {
+                if let Ok(rm) = serde_json::from_str::<RendererMessage>(&msg) {
+                    let _ = tx_r.send(AppEvent::RendererMsg(rm));
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(ctrl_raw as *mut _)),
+                            WM_APP_DRAIN_EVENTS,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            },
+        )
+    }
+
     fn rebuild_wallpaper_hosts(&mut self) {
+        self.detach_native_surfaces();
         self.wallpaper_hosts.clear();
         self.monitors = enumerate_monitors();
         self.manual_paused_monitors
@@ -525,6 +630,8 @@ impl AppState {
         };
 
         for (key, rect) in specs {
+            let width = (rect.right - rect.left).max(1) as u32;
+            let height = (rect.bottom - rect.top).max(1) as u32;
             let hwnd = unsafe {
                 CreateWindowExW(
                     WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
@@ -533,8 +640,8 @@ impl AppState {
                     WS_POPUP,
                     rect.left,
                     rect.top,
-                    (rect.right - rect.left).max(1),
-                    (rect.bottom - rect.top).max(1),
+                    width as i32,
+                    height as i32,
                     None,
                     None,
                     Some(HINSTANCE(hinstance.0)),
@@ -555,47 +662,52 @@ impl AppState {
                 continue;
             }
 
-            let url = self.server.renderer_url(&key);
-            let tx_r = self.event_tx.clone();
-            let ctrl_raw = self.control_hwnd.0 as isize;
-            match WebViewPanel::create(
-                &self.env,
-                hwnd,
-                &url,
-                (255, 10, 10, 14),
-                true,
-                move |msg| {
-                    if let Ok(rm) = serde_json::from_str::<RendererMessage>(&msg) {
-                        let _ = tx_r.send(AppEvent::RendererMsg(rm));
-                        unsafe {
-                            let _ = PostMessageW(
-                                Some(HWND(ctrl_raw as *mut _)),
-                                WM_APP_DRAIN_EVENTS,
-                                WPARAM(0),
-                                LPARAM(0),
-                            );
-                        }
-                    }
-                },
-            ) {
-                Ok(panel) => {
-                    self.wallpaper_hosts.push(WallpaperHost {
-                        key,
-                        hwnd,
-                        panel,
-                        ready: false,
-                        last_state: PlaybackState::Playing,
-                    });
+            let (_, item) = self.config.wallpaper_for_monitor(&key);
+            let fallback = self.native_fallback_sources.contains(&item.source);
+            let want_native =
+                self.native_engine.is_some() && native_renderer::should_use_native(item.kind, fallback);
+
+            if want_native {
+                if let Some(ref eng) = self.native_engine {
+                    eng.attach_surface(key.clone(), hwnd, width, height);
+                    eng.set_telemetry_enabled(self.ui_visible);
                 }
-                Err(e) => {
-                    error!("Failed to create wallpaper WebView2 for {key}: {e:#}");
-                    self.last_error = Some(format!("Renderer WebView2 failed for {key}: {e}"));
-                    unsafe {
-                        let _ = DestroyWindow(hwnd);
+                let host_idx = self.wallpaper_hosts.len();
+                self.wallpaper_hosts.push(WallpaperHost {
+                    key,
+                    hwnd,
+                    backend: WallpaperBackend::Native,
+                    ready: true,
+                    last_state: PlaybackState::Playing,
+                    width,
+                    height,
+                });
+                self.push_wallpaper_to_host(host_idx);
+            } else {
+                match self.create_webview_host_panel(&key, hwnd) {
+                    Ok(panel) => {
+                        self.wallpaper_hosts.push(WallpaperHost {
+                            key,
+                            hwnd,
+                            backend: WallpaperBackend::WebView(panel),
+                            ready: false,
+                            last_state: PlaybackState::Playing,
+                            width,
+                            height,
+                        });
+                    }
+                    Err(e) => {
+                        error!("Failed to create wallpaper WebView2 for {key}: {e:#}");
+                        self.last_error = Some(format!("Renderer WebView2 failed for {key}: {e}"));
+                        unsafe {
+                            let _ = DestroyWindow(hwnd);
+                        }
                     }
                 }
             }
         }
+        self.apply_monitor_states_to_hosts();
+        self.release_webview_env_if_unused();
         info!(
             hosts = self.wallpaper_hosts.len(),
             mode = self.desktop_mode.as_str(),
@@ -650,10 +762,14 @@ impl AppState {
                 let _ = KillTimer(Some(self.control_hwnd), TIMER_TELEMETRY);
             }
         }
+        if let Some(ref eng) = self.native_engine {
+            eng.set_telemetry_enabled(visible);
+        }
         for host in &self.wallpaper_hosts {
             if host.ready {
-                host.panel
-                    .post_json(&RendererCommand::SetTelemetry { enabled: visible });
+                if let WallpaperBackend::WebView(ref panel) = host.backend {
+                    panel.post_json(&RendererCommand::SetTelemetry { enabled: visible });
+                }
             }
         }
         if visible {
@@ -663,12 +779,40 @@ impl AppState {
 
     fn build_telemetry_snapshot(&self) -> telemetry::TelemetrySnapshot {
         let memory = telemetry::sample_process_tree_memory();
-        let gpu_decode_mode = telemetry::describe_gpu_decode_mode(
-            self.config.performance.hardware_acceleration,
-            self.config.performance.video_power_mode,
-            self.config.performance.fps_cap,
-            false,
-        );
+        let any_native = self
+            .wallpaper_hosts
+            .iter()
+            .any(|h| matches!(h.backend, WallpaperBackend::Native));
+        let any_wv = self
+            .wallpaper_hosts
+            .iter()
+            .any(|h| matches!(h.backend, WallpaperBackend::WebView(_)));
+        let gpu_decode_mode = if any_native {
+            if let Some(ref eng) = self.native_engine {
+                let kind_label = if any_wv {
+                    "Hybrid Native D3D11 + WebView2"
+                } else if eng.is_hardware_gpu() {
+                    "Native D3D11 + Media Foundation"
+                } else {
+                    "Native D3D11 (WARP Software)"
+                };
+                format!("{kind_label} · {}", eng.adapter_description())
+            } else {
+                telemetry::describe_gpu_decode_mode(
+                    self.config.performance.hardware_acceleration,
+                    self.config.performance.video_power_mode,
+                    self.config.performance.fps_cap,
+                    false,
+                )
+            }
+        } else {
+            telemetry::describe_gpu_decode_mode(
+                self.config.performance.hardware_acceleration,
+                self.config.performance.video_power_mode,
+                self.config.performance.fps_cap,
+                false,
+            )
+        };
         let monitors = self
             .monitors
             .iter()
@@ -724,43 +868,113 @@ impl AppState {
         }
     }
 
-    fn push_wallpaper_to_host(&self, host_idx: usize) {
-        let Some(host) = self.wallpaper_hosts.get(host_idx) else {
+    fn push_wallpaper_to_host(&mut self, host_idx: usize) {
+        let Some(host_key) = self.wallpaper_hosts.get(host_idx).map(|h| h.key.clone()) else {
             return;
         };
-        let (assign, item) = self.config.wallpaper_for_monitor(&host.key);
+        let (assign, item) = self.config.wallpaper_for_monitor(&host_key);
+        let fallback = self.native_fallback_sources.contains(&item.source);
+        let want_native =
+            self.native_engine.is_some() && native_renderer::should_use_native(item.kind, fallback);
+
+        let is_currently_native = matches!(
+            self.wallpaper_hosts[host_idx].backend,
+            WallpaperBackend::Native
+        );
+
+        // Hot-swap backend per monitor if needed!
+        if want_native != is_currently_native {
+            let hwnd = self.wallpaper_hosts[host_idx].hwnd;
+            let width = self.wallpaper_hosts[host_idx].width;
+            let height = self.wallpaper_hosts[host_idx].height;
+            if want_native {
+                // Switch WebView2 -> Native D3D11 (frees WebView2 memory!).
+                self.wallpaper_hosts[host_idx].backend = WallpaperBackend::Native;
+                self.wallpaper_hosts[host_idx].ready = true;
+                self.wallpaper_hosts[host_idx].last_state = PlaybackState::Playing;
+                if let Some(ref eng) = self.native_engine {
+                    eng.attach_surface(host_key.clone(), hwnd, width, height);
+                    eng.set_telemetry_enabled(self.ui_visible);
+                }
+                self.release_webview_env_if_unused();
+            } else {
+                // Switch Native D3D11 -> WebView2 (HTML/Web URL/GIF/fallback codec).
+                if let Some(ref eng) = self.native_engine {
+                    eng.remove_surface(&host_key);
+                }
+                match self.create_webview_host_panel(&host_key, hwnd) {
+                    Ok(panel) => {
+                        self.wallpaper_hosts[host_idx].backend = WallpaperBackend::WebView(panel);
+                        self.wallpaper_hosts[host_idx].ready = false;
+                        self.wallpaper_hosts[host_idx].last_state = PlaybackState::Playing;
+                        return; // Will push once RendererMessage::Ready arrives.
+                    }
+                    Err(e) => {
+                        error!("Failed to switch {host_key} to WebView2: {e:#}");
+                        self.send_toast("error", &format!("WebView2 fallback failed: {e}"));
+                        return;
+                    }
+                }
+            }
+        }
+
         let (url, builtin_name) = self.resolve_renderer_url_and_builtin(&item);
-        let fit = fit_mode_str(assign.fit).to_string();
         let (muted, volume) = compute_effective_audio(
             self.config.performance.mute_all_audio,
             self.config.performance.global_volume,
             assign.muted,
             assign.volume,
         );
-        host.panel.set_muted(muted);
-        let cmd = RendererCommand::LoadWallpaper {
-            kind: item.kind,
-            url,
-            builtin_name,
-            fit,
-            speed: assign.speed,
-            muted,
-            volume,
-            ken_burns: assign.ken_burns,
-            fps_cap: self.config.performance.effective_fps_cap(&host.key),
-            resolution_scale: self.config.performance.effective_resolution_scale(&host.key),
-            video_power_mode: self.video_power_mode_for_monitor_str(&host.key),
-            color_interval_ms: self.config.color_sync.interval_ms,
-            color_sampling_enabled: self.should_sample_monitor(&host.key),
-        };
-        host.panel.post_json(&cmd);
+        let fps_cap = self.config.performance.effective_fps_cap(&host_key);
+        let resolution_scale = self.config.performance.effective_resolution_scale(&host_key);
+
+        match &self.wallpaper_hosts[host_idx].backend {
+            WallpaperBackend::Native => {
+                if let Some(ref eng) = self.native_engine {
+                    eng.load(
+                        &host_key,
+                        native_renderer::NativeLoadSpec {
+                            kind: item.kind,
+                            source: item.source.clone(),
+                            builtin_name,
+                            fit: assign.fit,
+                            speed: assign.speed,
+                            muted,
+                            volume,
+                            ken_burns: assign.ken_burns,
+                            fps_cap,
+                            resolution_scale,
+                        },
+                    );
+                }
+            }
+            WallpaperBackend::WebView(ref panel) => {
+                let fit = fit_mode_str(assign.fit).to_string();
+                panel.set_muted(muted);
+                let cmd = RendererCommand::LoadWallpaper {
+                    kind: item.kind,
+                    url,
+                    builtin_name,
+                    fit,
+                    speed: assign.speed,
+                    muted,
+                    volume,
+                    ken_burns: assign.ken_burns,
+                    fps_cap,
+                    resolution_scale,
+                    video_power_mode: self.video_power_mode_for_monitor_str(&host_key),
+                    color_interval_ms: self.config.color_sync.interval_ms,
+                    color_sampling_enabled: self.should_sample_monitor(&host_key),
+                };
+                panel.post_json(&cmd);
+            }
+        }
     }
 
-    fn push_wallpaper_to_all_hosts(&self) {
-        for i in 0..self.wallpaper_hosts.len() {
-            if self.wallpaper_hosts[i].ready {
-                self.push_wallpaper_to_host(i);
-            }
+    fn push_wallpaper_to_all_hosts(&mut self) {
+        let len = self.wallpaper_hosts.len();
+        for i in 0..len {
+            self.push_wallpaper_to_host(i);
         }
     }
 
@@ -803,48 +1017,74 @@ impl AppState {
                 assign.volume,
             );
 
-            match desired {
-                PlaybackState::Playing => {
-                    let normal_fps = self.config.performance.effective_fps_cap(&host.key);
-                    host.panel.set_suspended(false);
-                    host.panel.set_low_memory_mode(false);
-                    host.panel.set_muted(normal_muted);
-                    host.panel.post_json(&RendererCommand::Resume);
-                    host.panel
-                        .post_json(&RendererCommand::SetFpsLimit { fps_cap: normal_fps });
-                    host.panel.post_json(&RendererCommand::SetAudio {
-                        muted: normal_muted,
-                        volume: normal_vol,
-                    });
+            match &mut host.backend {
+                WallpaperBackend::Native => {
+                    if let Some(ref eng) = self.native_engine {
+                        match desired {
+                            PlaybackState::Playing => {
+                                let normal_fps = self.config.performance.effective_fps_cap(&host.key);
+                                eng.set_paused(&host.key, false);
+                                eng.set_fps_cap(&host.key, normal_fps);
+                                eng.set_audio(&host.key, normal_muted, normal_vol);
+                            }
+                            PlaybackState::Paused | PlaybackState::Hibernated => {
+                                eng.set_paused(&host.key, true);
+                                any_paused_or_hibernated = true;
+                            }
+                            PlaybackState::Muted => {
+                                eng.set_paused(&host.key, false);
+                                eng.set_audio(&host.key, true, 0);
+                            }
+                            PlaybackState::ReducedFps => {
+                                eng.set_paused(&host.key, false);
+                                eng.set_fps_cap(&host.key, reduced_fps);
+                            }
+                        }
+                    }
                 }
-                PlaybackState::Paused => {
-                    host.panel.set_suspended(false);
-                    host.panel.set_low_memory_mode(true);
-                    host.panel.post_json(&RendererCommand::Pause);
-                    any_paused_or_hibernated = true;
-                }
-                PlaybackState::Hibernated => {
-                    host.panel.post_json(&RendererCommand::Pause);
-                    host.panel.set_suspended(true);
-                    any_paused_or_hibernated = true;
-                }
-                PlaybackState::Muted => {
-                    host.panel.set_suspended(false);
-                    host.panel.set_low_memory_mode(false);
-                    host.panel.set_muted(true);
-                    host.panel.post_json(&RendererCommand::Resume);
-                    host.panel
-                        .post_json(&RendererCommand::SetAudio { muted: true, volume: 0 });
-                }
-                PlaybackState::ReducedFps => {
-                    host.panel.set_suspended(false);
-                    host.panel.set_low_memory_mode(false);
-                    host.panel.set_muted(normal_muted);
-                    host.panel.post_json(&RendererCommand::Resume);
-                    host.panel.post_json(&RendererCommand::SetFpsLimit {
-                        fps_cap: reduced_fps,
-                    });
-                }
+                WallpaperBackend::WebView(ref mut panel) => match desired {
+                    PlaybackState::Playing => {
+                        let normal_fps = self.config.performance.effective_fps_cap(&host.key);
+                        panel.set_suspended(false);
+                        panel.set_low_memory_mode(false);
+                        panel.set_muted(normal_muted);
+                        panel.post_json(&RendererCommand::Resume);
+                        panel
+                            .post_json(&RendererCommand::SetFpsLimit { fps_cap: normal_fps });
+                        panel.post_json(&RendererCommand::SetAudio {
+                            muted: normal_muted,
+                            volume: normal_vol,
+                        });
+                    }
+                    PlaybackState::Paused => {
+                        panel.set_suspended(false);
+                        panel.set_low_memory_mode(true);
+                        panel.post_json(&RendererCommand::Pause);
+                        any_paused_or_hibernated = true;
+                    }
+                    PlaybackState::Hibernated => {
+                        panel.post_json(&RendererCommand::Pause);
+                        panel.set_suspended(true);
+                        any_paused_or_hibernated = true;
+                    }
+                    PlaybackState::Muted => {
+                        panel.set_suspended(false);
+                        panel.set_low_memory_mode(false);
+                        panel.set_muted(true);
+                        panel.post_json(&RendererCommand::Resume);
+                        panel
+                            .post_json(&RendererCommand::SetAudio { muted: true, volume: 0 });
+                    }
+                    PlaybackState::ReducedFps => {
+                        panel.set_suspended(false);
+                        panel.set_low_memory_mode(false);
+                        panel.set_muted(normal_muted);
+                        panel.post_json(&RendererCommand::Resume);
+                        panel.post_json(&RendererCommand::SetFpsLimit {
+                            fps_cap: reduced_fps,
+                        });
+                    }
+                },
             }
         }
         if any_paused_or_hibernated {
@@ -1193,6 +1433,39 @@ impl AppState {
                         }
                     }
                 }
+                AppEvent::NativeEv(ev) => match ev {
+                    native_renderer::NativeEvent::Telemetry {
+                        monitor_id,
+                        fps,
+                        resolution,
+                        kind,
+                    } => {
+                        self.renderer_telemetry
+                            .insert(monitor_id, (fps, resolution, kind));
+                    }
+                    native_renderer::NativeEvent::FallbackToWebView {
+                        monitor_id,
+                        source,
+                        reason,
+                    } => {
+                        warn!(monitor = %monitor_id, %source, %reason, "Switching monitor to WebView2 fallback");
+                        self.native_fallback_sources.insert(source);
+                        if let Some(idx) = self.wallpaper_hosts.iter().position(|h| h.key == monitor_id) {
+                            self.push_wallpaper_to_host(idx);
+                        }
+                        self.send_toast(
+                            "info",
+                            &format!("Using WebView2 compatibility renderer on {monitor_id}."),
+                        );
+                    }
+                    native_renderer::NativeEvent::AudioStatus {
+                        monitor_id: _,
+                        playing_audio,
+                        note,
+                    } => {
+                        self.send_toast(if playing_audio { "success" } else { "warning" }, &note);
+                    }
+                },
             }
         }
     }
@@ -1220,11 +1493,11 @@ impl AppState {
                 if let Some(idx) = self.wallpaper_hosts.iter().position(|h| h.key == monitor_id) {
                     self.wallpaper_hosts[idx].ready = true;
                     self.push_wallpaper_to_host(idx);
-                    self.wallpaper_hosts[idx]
-                        .panel
-                        .post_json(&RendererCommand::SetTelemetry {
+                    if let WallpaperBackend::WebView(ref panel) = self.wallpaper_hosts[idx].backend {
+                        panel.post_json(&RendererCommand::SetTelemetry {
                             enabled: self.ui_visible,
                         });
+                    }
                     self.wallpaper_hosts[idx].last_state = PlaybackState::Playing;
                     self.apply_monitor_states_to_hosts();
                 }
@@ -1384,15 +1657,26 @@ impl AppState {
                         {
                             continue;
                         }
-                        host.panel.set_muted(muted);
-                        host.panel.post_json(&RendererCommand::SetAudio { muted, volume });
-                        host.panel.post_json(&RendererCommand::SetSpeed {
-                            speed: options.speed,
-                        });
-                        host.panel.post_json(&RendererCommand::SetFit {
-                            fit: fit.clone(),
-                            ken_burns: options.ken_burns,
-                        });
+                        match &host.backend {
+                            WallpaperBackend::Native => {
+                                if let Some(ref eng) = self.native_engine {
+                                    eng.set_audio(&host.key, muted, volume);
+                                    eng.set_speed(&host.key, options.speed);
+                                    eng.set_fit(&host.key, options.fit, options.ken_burns);
+                                }
+                            }
+                            WallpaperBackend::WebView(ref panel) => {
+                                panel.set_muted(muted);
+                                panel.post_json(&RendererCommand::SetAudio { muted, volume });
+                                panel.post_json(&RendererCommand::SetSpeed {
+                                    speed: options.speed,
+                                });
+                                panel.post_json(&RendererCommand::SetFit {
+                                    fit: fit.clone(),
+                                    ken_burns: options.ken_burns,
+                                });
+                            }
+                        }
                     }
                 }
                 self.send_state_snapshot();
@@ -1812,10 +2096,40 @@ impl AppState {
                     {
                         continue;
                     }
-                    host.panel.set_muted(false);
-                    host.panel.post_json(&RendererCommand::SetAudio { muted, volume });
-                    host.panel.post_json(&RendererCommand::TestAudio);
-                    sent = true;
+                    match &host.backend {
+                        WallpaperBackend::Native => {
+                            if let Some(ref eng) = self.native_engine {
+                                eng.set_audio(&host.key, false, volume);
+                            }
+                            let tx = self.event_tx.clone();
+                            let hwnd_raw = self.control_hwnd.0 as isize;
+                            let mon = host.key.clone();
+                            native_renderer::play_test_chime_wav(move |ok, note| {
+                                let _ = tx.send(AppEvent::NativeEv(
+                                    native_renderer::NativeEvent::AudioStatus {
+                                        monitor_id: mon.clone(),
+                                        playing_audio: ok,
+                                        note,
+                                    },
+                                ));
+                                unsafe {
+                                    let _ = PostMessageW(
+                                        Some(HWND(hwnd_raw as *mut _)),
+                                        WM_APP_DRAIN_EVENTS,
+                                        WPARAM(0),
+                                        LPARAM(0),
+                                    );
+                                }
+                            });
+                            sent = true;
+                        }
+                        WallpaperBackend::WebView(ref panel) => {
+                            panel.set_muted(false);
+                            panel.post_json(&RendererCommand::SetAudio { muted, volume });
+                            panel.post_json(&RendererCommand::TestAudio);
+                            sent = true;
+                        }
+                    }
                 }
                 if !sent {
                     self.send_toast("warning", "No ready wallpaper host found to test audio.");
@@ -1826,7 +2140,9 @@ impl AppState {
                 let before = telemetry::sample_process_tree_memory().total_ram_mb;
                 for host in &self.wallpaper_hosts {
                     if matches!(host.last_state, PlaybackState::Paused | PlaybackState::Hibernated) {
-                        host.panel.set_low_memory_mode(true);
+                        if let WallpaperBackend::WebView(ref panel) = host.backend {
+                            panel.set_low_memory_mode(true);
+                        }
                     }
                 }
                 let trimmed = telemetry::trim_process_tree_working_sets();
@@ -2069,15 +2385,7 @@ impl AppState {
             } else {
                 self.config.performance.effective_fps_cap(&host.key)
             };
-            host.panel.post_json(&RendererCommand::SetFpsLimit {
-                fps_cap: effective_fps,
-            });
-            host.panel.post_json(&RendererCommand::SetResolutionScale {
-                resolution_scale: self.config.performance.effective_resolution_scale(&host.key),
-            });
-            host.panel.post_json(&RendererCommand::SetVideoPowerMode {
-                mode: self.video_power_mode_for_monitor_str(&host.key),
-            });
+            let res_scale = self.config.performance.effective_resolution_scale(&host.key);
             let assign = self.config.assignment_for_monitor(&host.key);
             let (muted, vol) = compute_effective_audio(
                 self.config.performance.mute_all_audio,
@@ -2085,19 +2393,40 @@ impl AppState {
                 assign.muted,
                 assign.volume,
             );
-            host.panel.set_muted(muted);
-            host.panel
-                .post_json(&RendererCommand::SetAudio { muted, volume: vol });
+            match &host.backend {
+                WallpaperBackend::Native => {
+                    if let Some(ref eng) = self.native_engine {
+                        eng.set_fps_cap(&host.key, effective_fps);
+                        eng.set_resolution_scale(&host.key, res_scale);
+                        eng.set_audio(&host.key, muted, vol);
+                    }
+                }
+                WallpaperBackend::WebView(ref panel) => {
+                    panel.post_json(&RendererCommand::SetFpsLimit {
+                        fps_cap: effective_fps,
+                    });
+                    panel.post_json(&RendererCommand::SetResolutionScale {
+                        resolution_scale: res_scale,
+                    });
+                    panel.post_json(&RendererCommand::SetVideoPowerMode {
+                        mode: self.video_power_mode_for_monitor_str(&host.key),
+                    });
+                    panel.set_muted(muted);
+                    panel.post_json(&RendererCommand::SetAudio { muted, volume: vol });
+                }
+            }
         }
     }
 
     fn broadcast_color_sampling(&self) {
         let interval_ms = self.config.color_sync.interval_ms;
         for host in &self.wallpaper_hosts {
-            host.panel.post_json(&RendererCommand::SetColorSampling {
-                enabled: self.should_sample_monitor(&host.key),
-                interval_ms,
-            });
+            if let WallpaperBackend::WebView(ref panel) = host.backend {
+                panel.post_json(&RendererCommand::SetColorSampling {
+                    enabled: self.should_sample_monitor(&host.key),
+                    interval_ms,
+                });
+            }
         }
     }
 }
@@ -2304,6 +2633,7 @@ unsafe extern "system" fn control_wnd_proc(
                 with_app(|app| {
                     // Destroy Control Panel WebView2 while hidden in tray so UI uses 0 MB RAM.
                     app.control_panel.take();
+                    app.release_webview_env_if_unused();
                     app.set_ui_visible(false);
                     telemetry::trim_process_tree_working_sets();
                 });
@@ -2426,9 +2756,28 @@ unsafe extern "system" fn wallpaper_wnd_proc(
 ) -> LRESULT {
     if msg == WM_SIZE {
         with_app(|app| {
-            if let Some(host) = app.wallpaper_hosts.iter().find(|h| h.hwnd == hwnd) {
-                host.panel.resize_to_parent();
-                host.panel.notify_parent_window_moved();
+            let mut client = RECT::default();
+            let got = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client).is_ok();
+            let w = (client.right - client.left).max(1) as u32;
+            let h = (client.bottom - client.top).max(1) as u32;
+            if let Some(host) = app.wallpaper_hosts.iter_mut().find(|h| h.hwnd == hwnd) {
+                if got {
+                    host.width = w;
+                    host.height = h;
+                }
+                match &host.backend {
+                    WallpaperBackend::Native => {
+                        if got {
+                            if let Some(ref eng) = app.native_engine {
+                                eng.resize_surface(&host.key, w, h);
+                            }
+                        }
+                    }
+                    WallpaperBackend::WebView(ref panel) => {
+                        panel.resize_to_parent();
+                        panel.notify_parent_window_moved();
+                    }
+                }
             }
         });
     }

@@ -4,18 +4,22 @@
 [![Release](https://img.shields.io/github/v/release/ralyx/wallpaperio?include_prereleases&label=release)](https://github.com/ralyx/wallpaperio/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Wallpaperio** is a native, single-binary moving wallpaper engine for Windows 10 and 11 built with **Rust + Win32 (`windows 0.62`) + WebView2 (`webview2-com`)**—**not** Electron.
+**Wallpaperio** is a native, single-binary moving wallpaper engine for Windows 10 and 11 powered by a **Hybrid Direct3D 11 + Windows Media Foundation engine** with lazy **WebView2** fallback (**not** Electron).
 
-It ships as a compact **~3 MB** executable with an **Opal "Calm Tech"** glassmorphic control panel, a custom **Horizon Frame** icon, and direct desktop rendering behind your icons on both **Windows 11 24H2/25H2+ Raised Desktop** (`WS_EX_LAYERED` child under `Progman`) and **Classic Windows 10 / 11 ≤23H2** (`WorkerW`).
+It ships as a **fully standalone static executable** (zero VC++ Redistributable required on clean Windows 10/11 PCs) with an **Opal "Calm Tech"** glassmorphic control panel, a custom **Horizon Frame** icon, and direct desktop rendering behind your icons on both **Windows 11 24H2/25H2+ Raised Desktop** (`WS_EX_LAYERED` child under `Progman`) and **Classic Windows 10 / 11 ≤23H2** (`WorkerW`).
 
 ## Key Features
 
-- **4 Built-in Procedural Shaders (Instant & Offline)**
-  - *Aurora Borealis*, *Liquid Plasma*, *Cyber Horizon*, and *Constellation Drift*—ready out of the box with no media files required.
+- **Hybrid Native Direct3D 11 + Media Foundation Engine (`v0.2.0`)**
+  - **Built-in shaders, static images, and H.264/AAC MP4 videos** render natively in **Direct3D 11** with **0 background WebView2 processes** (~15–25 MB RAM in one process).
+  - **Automatic WebView2 fallback** spins up seamlessly only when needed (HTML, Web URLs, animated GIF/WebP, or unsupported video codecs), and unloads WebView2 completely when closed to tray.
+  - **Standalone static CRT (`+crt-static`)** — runs right out of the box on fresh Windows 10/11 installations with no `VCRUNTIME140.dll` / VC++ Redistributable install needed.
+- **4 Built-in GPU HLSL Shaders (Instant & Offline)**
+  - *Aurora Borealis*, *Liquid Plasma*, *Cyber Horizon*, and *Constellation Drift*—compiled natively as Direct3D HLSL pixel shaders for smooth, low-CPU rendering.
 - **Flexible Wallpaper Formats**
-  - **Local Videos**: `.mp4`, `.webm`, `.mkv`, `.mov`, `.m4v`, `.ogv`, `.avi`, `.wmv` streamed through a local token-authenticated HTTP/1.1 `206 Partial Content` range server for smooth looping and seeking.
+  - **Local Videos**: `.mp4`, `.webm`, `.mkv`, `.mov`, `.m4v`, `.ogv`, `.avi`, `.wmv` (native Media Foundation + DXGI hardware decode, with automatic WebView2 HTTP `206 Partial Content` fallback for exotic codecs).
   - **Animated Images**: `.gif`, `.webp`, `.apng` (freezes to a static canvas when paused to cut CPU/GPU usage to near zero).
-  - **Static Images**: `.png`, `.jpg`, `.jpeg`, `.bmp`, `.avif` with optional smooth **Ken Burns** motion.
+  - **Static Images**: `.png`, `.jpg`, `.jpeg`, `.bmp`, `.avif` (native WIC + Direct3D 11 texture with optional smooth **GPU Ken Burns** motion and 0% idle CPU when Ken Burns is off).
   - **Interactive HTML & Web URLs**: local `.html`/`.htm` folders (with sibling CSS/JS/asset support) or live `http(s)://` pages.
   - Automatic `320×180` JPEG preview thumbnails and accent colors cached locally.
 - **YouTube HD Downloader (`yt-dlp` + `ffmpeg`)**
@@ -54,7 +58,7 @@ It ships as a compact **~3 MB** executable with an **Opal "Calm Tech"** glassmor
 
 1. Go to the [GitHub Releases](https://github.com/ralyx/wallpaperio/releases) page.
 2. Download `wallpaperio.exe` (and optionally `wallpaperio.exe.sha256` to verify integrity).
-3. Run `wallpaperio.exe` — no installer or runtime bundling required on Windows 11 (requires **WebView2 Evergreen Runtime**, preinstalled on Windows 11).
+3. Run `wallpaperio.exe` — standalone with no VC++ Redistributable or installer required (WebView2 Evergreen Runtime is only used for the Control Panel UI and HTML/Web URL/GIF wallpapers, and is preinstalled on Windows 11).
 
 Optional PowerShell checksum verification:
 
