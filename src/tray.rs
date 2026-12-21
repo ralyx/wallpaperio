@@ -59,33 +59,70 @@ impl TrayIcon {
         }
     }
 
-    pub fn show_context_menu(&self, paused_all: bool, game_mode_enabled: bool) -> Option<usize> {
+    pub fn show_context_menu(
+        &self,
+        paused_all: bool,
+        game_mode_enabled: bool,
+        turkish: bool,
+    ) -> Option<usize> {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return None;
             };
-            let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN_UI, w!("Open Wallpaperio"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                IDM_OPEN_UI,
+                if turkish {
+                    w!("Wallpaperio'yu Aç")
+                } else {
+                    w!("Open Wallpaperio")
+                },
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
                 menu,
                 MF_STRING | if paused_all { MF_CHECKED } else { MENU_ITEM_FLAGS(0) },
                 IDM_TOGGLE_PAUSE,
-                if paused_all {
-                    w!("Resume All Wallpapers")
-                } else {
-                    w!("Pause All Wallpapers")
+                match (turkish, paused_all) {
+                    (true, true) => w!("Tüm Duvar Kağıtlarını Devam Ettir"),
+                    (true, false) => w!("Tüm Duvar Kağıtlarını Duraklat"),
+                    (false, true) => w!("Resume All Wallpapers"),
+                    (false, false) => w!("Pause All Wallpapers"),
                 },
             );
             let _ = AppendMenuW(
                 menu,
                 MF_STRING | if game_mode_enabled { MF_CHECKED } else { MENU_ITEM_FLAGS(0) },
                 IDM_TOGGLE_GAME_MODE,
-                w!("Game Mode"),
+                if turkish {
+                    w!("Oyun Modu")
+                } else {
+                    w!("Game Mode")
+                },
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, IDM_REATTACH, w!("Re-attach Wallpapers"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                IDM_REATTACH,
+                if turkish {
+                    w!("Duvar Kağıtlarını Yeniden Bağla")
+                } else {
+                    w!("Re-attach Wallpapers")
+                },
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Exit Wallpaperio"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                IDM_EXIT,
+                if turkish {
+                    w!("Wallpaperio'dan Çık")
+                } else {
+                    w!("Exit Wallpaperio")
+                },
+            );
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);

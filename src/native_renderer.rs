@@ -44,7 +44,9 @@ use windows::Win32::Media::MediaFoundation::{
     MFCreateAttributes, MFCreateDXGIDeviceManager, MFShutdown, MFStartup, MFVideoNormalizedRect,
     MFSTARTUP_NOSOCKET, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER,
     MF_MEDIA_ENGINE_EVENT_CANPLAY, MF_MEDIA_ENGINE_EVENT_ENDED, MF_MEDIA_ENGINE_EVENT_ERROR,
-    MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION,
+    MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY, MF_MEDIA_ENGINE_EVENT_LOADEDDATA,
+    MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA, MF_MEDIA_ENGINE_EVENT_PLAYING,
+    MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -262,7 +264,10 @@ struct MediaNotifyState {
     error_fired: AtomicBool,
     error_code: AtomicI32,
     loaded_metadata: AtomicBool,
+    loaded_data: AtomicBool,
     can_play: AtomicBool,
+    first_frame_ready: AtomicBool,
+    playing: AtomicBool,
     ended: AtomicBool,
 }
 
@@ -272,7 +277,10 @@ impl MediaNotifyState {
             error_fired: AtomicBool::new(false),
             error_code: AtomicI32::new(0),
             loaded_metadata: AtomicBool::new(false),
+            loaded_data: AtomicBool::new(false),
             can_play: AtomicBool::new(false),
+            first_frame_ready: AtomicBool::new(false),
+            playing: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         }
     }
@@ -290,12 +298,58 @@ impl IMFMediaEngineNotify_Impl for MediaEngineCallback_Impl {
             self.state.error_fired.store(true, Ordering::SeqCst);
         } else if event == MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA.0 as u32 {
             self.state.loaded_metadata.store(true, Ordering::SeqCst);
+        } else if event == MF_MEDIA_ENGINE_EVENT_LOADEDDATA.0 as u32 {
+            self.state.loaded_data.store(true, Ordering::SeqCst);
         } else if event == MF_MEDIA_ENGINE_EVENT_CANPLAY.0 as u32 {
             self.state.can_play.store(true, Ordering::SeqCst);
+        } else if event == MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY.0 as u32 {
+            self.state.first_frame_ready.store(true, Ordering::SeqCst);
+        } else if event == MF_MEDIA_ENGINE_EVENT_PLAYING.0 as u32 {
+            self.state.playing.store(true, Ordering::SeqCst);
         } else if event == MF_MEDIA_ENGINE_EVENT_ENDED.0 as u32 {
             self.state.ended.store(true, Ordering::SeqCst);
         }
         Ok(())
+    }
+}
+
+fn file_path_to_mf_url(source_path: &str) -> String {
+    let trimmed = source_path.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("file://")
+    {
+        return trimmed.to_string();
+    }
+
+    let mut normalized = trimmed.replace('\\', "/");
+    if let Some(stripped) = normalized.strip_prefix("//?/") {
+        if stripped.to_ascii_uppercase().starts_with("UNC/") {
+            normalized = format!("//{}", &stripped[4..]);
+        } else {
+            normalized = stripped.to_string();
+        }
+    }
+
+    let mut encoded = String::with_capacity(normalized.len() + 16);
+    for &b in normalized.as_bytes() {
+        let needs_encode = b <= 0x20
+            || b >= 0x7F
+            || matches!(b, b'%' | b'#' | b'?' | b'[' | b']' | b'{' | b'}' | b'"' | b'<' | b'>');
+        if needs_encode {
+            encoded.push_str(&format!("%{b:02X}"));
+        } else {
+            encoded.push(b as char);
+        }
+    }
+
+    if encoded.starts_with("//") {
+        format!("file:{encoded}")
+    } else if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else {
+        format!("file:///{encoded}")
     }
 }
 
@@ -308,6 +362,10 @@ enum EngineCmd {
     },
     RemoveSurface {
         monitor_id: String,
+    },
+    RemoveSurfaceSync {
+        monitor_id: String,
+        ack: mpsc::SyncSender<()>,
     },
     ResizeSurface {
         monitor_id: String,
@@ -383,12 +441,18 @@ struct SurfaceState {
     last_frame_at: Instant,
     next_frame_at: Instant,
     dirty: bool,
+    loaded: bool,
     // Video (Media Foundation)
     media_engine: Option<IMFMediaEngine>,
     media_notify: Option<Arc<MediaNotifyState>>,
     fallback_emitted: bool,
     video_w: u32,
     video_h: u32,
+    video_load_started: Instant,
+    video_first_frame_rendered: bool,
+    video_frame_hint: bool,
+    video_transfer_failures: u32,
+    last_transfer_error: Option<String>,
     // Static image (WIC -> D3D11)
     image_srv: Option<ID3D11ShaderResourceView>,
     image_w: u32,
@@ -409,6 +473,10 @@ impl SurfaceState {
         self.media_notify = None;
         self.video_w = 0;
         self.video_h = 0;
+        self.video_first_frame_rendered = false;
+        self.video_frame_hint = false;
+        self.video_transfer_failures = 0;
+        self.last_transfer_error = None;
     }
 
     fn release_image(&mut self) {
@@ -428,7 +496,7 @@ impl SurfaceState {
     }
 
     fn needs_continuous_frames(&self) -> bool {
-        if self.paused || self.swap_chain.is_none() {
+        if !self.loaded || self.paused || self.swap_chain.is_none() {
             return false;
         }
         match self.kind {
@@ -519,6 +587,20 @@ impl NativeEngine {
         let _ = self.tx.send(EngineCmd::RemoveSurface {
             monitor_id: monitor_id.to_string(),
         });
+    }
+
+    pub fn remove_surface_sync(&self, monitor_id: &str) {
+        let (ack_tx, ack_rx) = mpsc::sync_channel::<()>(1);
+        if self
+            .tx
+            .send(EngineCmd::RemoveSurfaceSync {
+                monitor_id: monitor_id.to_string(),
+                ack: ack_tx,
+            })
+            .is_ok()
+        {
+            let _ = ack_rx.recv_timeout(Duration::from_secs(1));
+        }
     }
 
     pub fn resize_surface(&self, monitor_id: &str, width: u32, height: u32) {
@@ -1080,14 +1162,31 @@ fn create_media_engine(
         let _ = engine.SetLoop(true);
         let _ = engine.SetMuted(muted || volume == 0);
         let _ = engine.SetVolume((volume.min(100) as f64) / 100.0);
-        let _ = engine.SetPlaybackRate(speed.clamp(0.25, 2.0) as f64);
+        let rate = speed.clamp(0.25, 2.0) as f64;
+        let _ = engine.SetDefaultPlaybackRate(rate);
+        let _ = engine.SetPlaybackRate(rate);
+        let _ = engine.SetAutoPlay(!paused);
 
-        let url = BSTR::from(source_path);
+        let mf_url = file_path_to_mf_url(source_path);
+        debug!(source = %source_path, url = %mf_url, paused, "Loading video in Media Foundation");
+        let url = BSTR::from(mf_url.as_str());
         engine.SetSource(&url)?;
         if !paused {
             let _ = engine.Play();
         }
         Ok((engine, notify_state))
+    }
+}
+
+fn clear_surface_dark(d3d: &D3DContext, surf: &SurfaceState) {
+    let (Some(ref rtv), Some(ref sc)) = (&surf.rtv, &surf.swap_chain) else {
+        return;
+    };
+    unsafe {
+        let color = [0.039f32, 0.039f32, 0.055f32, 1.0f32];
+        d3d.context.ClearRenderTargetView(rtv, &color);
+        d3d.context.OMSetRenderTargets(None, None);
+        let _ = sc.Present(0, DXGI_PRESENT(0));
     }
 }
 
@@ -1131,6 +1230,7 @@ fn render_fullscreen_shader(
         if srv.is_some() {
             d3d.context.PSSetShaderResources(0, Some(&[None]));
         }
+        d3d.context.OMSetRenderTargets(None, None);
         let _ = sc.Present(0, DXGI_PRESENT(0));
     }
 }
@@ -1141,9 +1241,14 @@ fn render_video_frame(d3d: &D3DContext, surf: &mut SurfaceState) -> bool {
     };
     unsafe {
         let tick = engine.OnVideoStreamTick();
-        if tick.is_err() && !surf.dirty {
+        let has_new_frame = matches!(tick, Ok(pts) if pts >= 0);
+        let force_redraw = (surf.dirty && surf.video_first_frame_rendered)
+            || (!surf.video_first_frame_rendered && surf.video_frame_hint);
+        if !has_new_frame && !force_redraw {
             return false;
         }
+        surf.video_frame_hint = false;
+
         let mut vw = 0u32;
         let mut vh = 0u32;
         let _ = engine.GetNativeVideoSize(Some(&mut vw), Some(&mut vh));
@@ -1151,8 +1256,11 @@ fn render_video_frame(d3d: &D3DContext, surf: &mut SurfaceState) -> bool {
             surf.video_w = vw;
             surf.video_h = vh;
         }
-        let src_w = surf.video_w.max(surf.buf_w).max(1);
-        let src_h = surf.video_h.max(surf.buf_h).max(1);
+        let (src_w, src_h) = if surf.video_w > 0 && surf.video_h > 0 {
+            (surf.video_w, surf.video_h)
+        } else {
+            (surf.buf_w.max(1), surf.buf_h.max(1))
+        };
         let rects = compute_fit_rects(src_w, src_h, surf.buf_w, surf.buf_h, surf.fit);
         let black = MFARGB {
             rgbBlue: 0,
@@ -1160,17 +1268,36 @@ fn render_video_frame(d3d: &D3DContext, surf: &mut SurfaceState) -> bool {
             rgbRed: 0,
             rgbAlpha: 255,
         };
+        d3d.context.OMSetRenderTargets(None, None);
         let Ok(back_buf) = sc.GetBuffer::<ID3D11Texture2D>(0) else {
             return false;
         };
-        if engine
-            .TransferVideoFrame(&back_buf, Some(&rects.src_norm), &rects.dst_px, Some(&black))
-            .is_ok()
-        {
-            let _ = sc.Present(0, DXGI_PRESENT(0));
-            surf.dirty = false;
-            let _ = d3d; // silence unused if needed
-            return true;
+        match engine.TransferVideoFrame(&back_buf, Some(&rects.src_norm), &rects.dst_px, Some(&black)) {
+            Ok(()) => {
+                let _ = sc.Present(0, DXGI_PRESENT(0));
+                surf.dirty = false;
+                surf.video_first_frame_rendered = true;
+                surf.video_transfer_failures = 0;
+                surf.last_transfer_error = None;
+                return true;
+            }
+            Err(e) => {
+                surf.video_transfer_failures = surf.video_transfer_failures.saturating_add(1);
+                let hr = e.code().0 as u32;
+                let msg = format!("{e} (0x{hr:08X})");
+                if surf.video_transfer_failures == 1 || surf.video_transfer_failures % 60 == 0 {
+                    warn!(
+                        monitor = %surf.monitor_id,
+                        failures = surf.video_transfer_failures,
+                        error = %msg,
+                        "TransferVideoFrame failed"
+                    );
+                }
+                surf.last_transfer_error = Some(msg);
+                if !surf.video_first_frame_rendered {
+                    surf.dirty = false;
+                }
+            }
         }
     }
     false
@@ -1184,6 +1311,7 @@ fn apply_load(
 ) {
     surf.release_media();
     surf.release_image();
+    surf.loaded = true;
     surf.kind = spec.kind;
     surf.source = spec.source.clone();
     surf.builtin = parse_builtin_kind(spec.builtin_name.as_deref());
@@ -1195,10 +1323,16 @@ fn apply_load(
     surf.fps_cap = spec.fps_cap;
     surf.resolution_scale = spec.resolution_scale.clamp(50, 100);
     surf.fallback_emitted = false;
-    surf.dirty = true;
+    let now = Instant::now();
+    surf.video_load_started = now;
+    surf.video_first_frame_rendered = false;
+    surf.video_frame_hint = false;
+    surf.video_transfer_failures = 0;
+    surf.last_transfer_error = None;
+    surf.dirty = spec.kind != WallpaperKind::Video;
     surf.tel_frames = 0;
-    surf.tel_last_ts = Instant::now();
-    surf.next_frame_at = Instant::now();
+    surf.tel_last_ts = now;
+    surf.next_frame_at = now;
 
     resize_surface_swapchain(d3d, surf);
 
@@ -1231,6 +1365,8 @@ fn apply_load(
             }
         },
         WallpaperKind::Video => {
+            clear_surface_dark(d3d, surf);
+            surf.dirty = false;
             match create_media_engine(
                 d3d,
                 &surf.source,
@@ -1242,6 +1378,7 @@ fn apply_load(
                 Ok((engine, notify)) => {
                     surf.media_engine = Some(engine);
                     surf.media_notify = Some(notify);
+                    surf.video_load_started = Instant::now();
                 }
                 Err(e) => {
                     warn!(monitor = %surf.monitor_id, error = %e, "Media Foundation init failed; falling back to WebView2");
@@ -1295,7 +1432,15 @@ fn render_thread_main<F>(
         let now = Instant::now();
         let mut wait_dur = Duration::from_millis(60);
         for surf in surfaces.values() {
-            if surf.dirty {
+            if !surf.loaded || surf.swap_chain.is_none() {
+                continue;
+            }
+            let wants_immediate_dirty =
+                surf.dirty && (surf.kind != WallpaperKind::Video || surf.video_first_frame_rendered);
+            let wants_first_video_frame = surf.kind == WallpaperKind::Video
+                && !surf.video_first_frame_rendered
+                && surf.video_frame_hint;
+            if wants_immediate_dirty || wants_first_video_frame {
                 wait_dur = Duration::from_millis(0);
                 break;
             }
@@ -1340,47 +1485,56 @@ fn render_thread_main<F>(
                         }
                     };
                     let now = Instant::now();
-                    surfaces.insert(
-                        monitor_id.clone(),
-                        SurfaceState {
-                            monitor_id,
-                            hwnd,
-                            win_w: width.max(16),
-                            win_h: height.max(16),
-                            buf_w,
-                            buf_h,
-                            swap_chain: sc,
-                            rtv,
-                            kind: WallpaperKind::Builtin,
-                            builtin: BuiltinShaderKind::Aurora,
-                            source: String::new(),
-                            fit: FitMode::Cover,
-                            speed: 1.0,
-                            muted: false,
-                            volume: 70,
-                            ken_burns: true,
-                            fps_cap: 30,
-                            resolution_scale: 100,
-                            paused: false,
-                            sim_time: 0.0,
-                            last_frame_at: now,
-                            next_frame_at: now,
-                            dirty: true,
-                            media_engine: None,
-                            media_notify: None,
-                            fallback_emitted: false,
-                            video_w: 0,
-                            video_h: 0,
-                            image_srv: None,
-                            image_w: 0,
-                            image_h: 0,
-                            tel_frames: 0,
-                            tel_last_ts: now,
-                        },
-                    );
+                    let surf = SurfaceState {
+                        monitor_id: monitor_id.clone(),
+                        hwnd,
+                        win_w: width.max(16),
+                        win_h: height.max(16),
+                        buf_w,
+                        buf_h,
+                        swap_chain: sc,
+                        rtv,
+                        kind: WallpaperKind::Builtin,
+                        builtin: BuiltinShaderKind::Aurora,
+                        source: String::new(),
+                        fit: FitMode::Cover,
+                        speed: 1.0,
+                        muted: false,
+                        volume: 70,
+                        ken_burns: true,
+                        fps_cap: 30,
+                        resolution_scale: 100,
+                        paused: false,
+                        sim_time: 0.0,
+                        last_frame_at: now,
+                        next_frame_at: now,
+                        dirty: false,
+                        loaded: false,
+                        media_engine: None,
+                        media_notify: None,
+                        fallback_emitted: false,
+                        video_w: 0,
+                        video_h: 0,
+                        video_load_started: now,
+                        video_first_frame_rendered: false,
+                        video_frame_hint: false,
+                        video_transfer_failures: 0,
+                        last_transfer_error: None,
+                        image_srv: None,
+                        image_w: 0,
+                        image_h: 0,
+                        tel_frames: 0,
+                        tel_last_ts: now,
+                    };
+                    clear_surface_dark(&d3d, &surf);
+                    surfaces.insert(monitor_id, surf);
                 }
                 EngineCmd::RemoveSurface { monitor_id } => {
                     surfaces.remove(&monitor_id);
+                }
+                EngineCmd::RemoveSurfaceSync { monitor_id, ack } => {
+                    surfaces.remove(&monitor_id);
+                    let _ = ack.send(());
                 }
                 EngineCmd::ResizeSurface {
                     monitor_id,
@@ -1490,37 +1644,150 @@ fn render_thread_main<F>(
 
         let now = Instant::now();
         for surf in surfaces.values_mut() {
-            // Check Media Foundation error callback for seamless WebView2 fallback.
-            if let Some(ref notify) = surf.media_notify {
+            if !surf.loaded {
+                continue;
+            }
+
+            // Check Media Foundation lifecycle/error callbacks & silent-decode fallback.
+            let mut trigger_fallback: Option<String> = None;
+            if let Some(notify) = surf.media_notify.clone() {
                 if notify.error_fired.load(Ordering::SeqCst) && !surf.fallback_emitted {
                     let code = notify.error_code.load(Ordering::SeqCst);
-                    surf.fallback_emitted = true;
-                    let src = surf.source.clone();
-                    let mid = surf.monitor_id.clone();
-                    surf.release_media();
-                    warn!(monitor = %mid, code, "Media Foundation playback error; falling back to WebView2");
-                    on_event(NativeEvent::FallbackToWebView {
-                        monitor_id: mid,
-                        source: src,
-                        reason: format!("Media Foundation codec/decode error (code {code})"),
-                    });
-                    continue;
-                }
-                if notify.ended.swap(false, Ordering::SeqCst) && !surf.paused {
-                    if let Some(ref engine) = surf.media_engine {
-                        unsafe {
-                            let _ = engine.SetCurrentTime(0.0);
-                            let _ = engine.Play();
+                    trigger_fallback = Some(format!("Media Foundation codec/decode error (code {code})"));
+                } else {
+                    if notify.loaded_metadata.swap(false, Ordering::SeqCst) {
+                        if let Some(ref engine) = surf.media_engine {
+                            unsafe {
+                                let mut vw = 0u32;
+                                let mut vh = 0u32;
+                                let _ = engine.GetNativeVideoSize(Some(&mut vw), Some(&mut vh));
+                                if vw > 0 && vh > 0 {
+                                    surf.video_w = vw;
+                                    surf.video_h = vh;
+                                }
+                                let _ = engine.SetPlaybackRate(surf.speed as f64);
+                                let _ = engine.SetMuted(surf.muted || surf.volume == 0);
+                                let _ = engine.SetVolume((surf.volume.min(100) as f64) / 100.0);
+                                if !engine.HasVideo().as_bool() && !surf.fallback_emitted {
+                                    trigger_fallback = Some(
+                                        "Media Foundation could not decode this video stream (audio-only)"
+                                            .to_string(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if trigger_fallback.is_none()
+                        && (notify.loaded_data.swap(false, Ordering::SeqCst)
+                            || notify.can_play.swap(false, Ordering::SeqCst))
+                    {
+                        if let Some(ref engine) = surf.media_engine {
+                            unsafe {
+                                if !surf.paused && engine.IsPaused().as_bool() {
+                                    let _ = engine.Play();
+                                }
+                            }
+                        }
+                        surf.video_frame_hint = true;
+                        surf.next_frame_at = now;
+                    }
+                    if trigger_fallback.is_none()
+                        && notify.first_frame_ready.swap(false, Ordering::SeqCst)
+                    {
+                        surf.video_frame_hint = true;
+                        surf.next_frame_at = now;
+                    }
+                    if trigger_fallback.is_none() && notify.ended.swap(false, Ordering::SeqCst) && !surf.paused {
+                        if let Some(ref engine) = surf.media_engine {
+                            unsafe {
+                                let _ = engine.SetCurrentTime(0.0);
+                                let _ = engine.Play();
+                            }
                         }
                     }
                 }
             }
 
-            let due = surf.dirty || (surf.needs_continuous_frames() && now >= surf.next_frame_at);
+            if let Some(reason) = trigger_fallback {
+                surf.fallback_emitted = true;
+                let src = surf.source.clone();
+                let mid = surf.monitor_id.clone();
+                surf.release_media();
+                warn!(monitor = %mid, %reason, "Media Foundation playback fallback to WebView2");
+                on_event(NativeEvent::FallbackToWebView {
+                    monitor_id: mid,
+                    source: src,
+                    reason,
+                });
+                continue;
+            }
+
+            // Silent-decode / stalled-video watchdog (e.g., VP9/AV1 audio plays while video never renders).
+            if surf.kind == WallpaperKind::Video
+                && !surf.paused
+                && !surf.video_first_frame_rendered
+                && !surf.fallback_emitted
+            {
+                if let Some(ref engine) = surf.media_engine {
+                    let elapsed = surf.video_load_started.elapsed();
+                    let playback_time = unsafe { engine.GetCurrentTime() };
+                    let stalled_reason = if playback_time > 0.6
+                        && elapsed >= Duration::from_millis(800)
+                    {
+                        Some(format!(
+                            "Video clock advancing ({playback_time:.2}s) with no decoded frame after {}ms",
+                            elapsed.as_millis()
+                        ))
+                    } else if surf.video_transfer_failures >= 15
+                        && elapsed >= Duration::from_millis(500)
+                    {
+                        Some(format!(
+                            "TransferVideoFrame failed {} times ({})",
+                            surf.video_transfer_failures,
+                            surf.last_transfer_error.as_deref().unwrap_or("unknown error")
+                        ))
+                    } else if elapsed >= Duration::from_millis(3000) {
+                        Some(format!(
+                            "No first video frame decoded after {}ms ({})",
+                            elapsed.as_millis(),
+                            surf.last_transfer_error.as_deref().unwrap_or("timeout")
+                        ))
+                    } else {
+                        None
+                    };
+
+                    if let Some(reason) = stalled_reason {
+                        surf.fallback_emitted = true;
+                        let src = surf.source.clone();
+                        let mid = surf.monitor_id.clone();
+                        surf.release_media();
+                        warn!(monitor = %mid, %reason, "Video watchdog triggered WebView2 fallback");
+                        on_event(NativeEvent::FallbackToWebView {
+                            monitor_id: mid,
+                            source: src,
+                            reason,
+                        });
+                        continue;
+                    }
+                }
+            }
+
+            let wants_first_video_frame = surf.kind == WallpaperKind::Video
+                && !surf.video_first_frame_rendered
+                && surf.video_frame_hint;
+            let wants_dirty_redraw =
+                surf.dirty && (surf.kind != WallpaperKind::Video || surf.video_first_frame_rendered);
+            let due = wants_dirty_redraw
+                || wants_first_video_frame
+                || (surf.needs_continuous_frames() && now >= surf.next_frame_at);
             if due {
                 let dt = (now - surf.last_frame_at).as_secs_f32().clamp(0.0, 0.1);
                 surf.last_frame_at = now;
-                let interval = surf.target_interval();
+                let interval = if surf.kind == WallpaperKind::Video && !surf.video_first_frame_rendered {
+                    Duration::from_millis(16)
+                } else {
+                    surf.target_interval()
+                };
                 surf.next_frame_at = if surf.next_frame_at + interval < now {
                     now + interval
                 } else {
@@ -1638,9 +1905,197 @@ fn render_thread_main<F>(
     }
 }
 
+/// Probes Media Foundation + D3D11 video decoding on an offscreen texture for `--probe-video`.
+pub fn probe_video_playback(path: &str) -> Result<serde_json::Value> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
+    }
+
+    let result = (|| -> Result<serde_json::Value> {
+        let d3d = init_d3d_context(true)?;
+        let tex_desc = D3D11_TEXTURE2D_DESC {
+            Width: 1280,
+            Height: 720,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET
+                | D3D11_BIND_SHADER_RESOURCE)
+                .0 as u32,
+            ..Default::default()
+        };
+        let mut tex: Option<ID3D11Texture2D> = None;
+        unsafe {
+            d3d.device.CreateTexture2D(&tex_desc, None, Some(&mut tex))?;
+        }
+        let tex = tex.ok_or_else(|| anyhow!("Failed to create probe D3D11 texture"))?;
+
+        let started = Instant::now();
+        let (engine, notify) = create_media_engine(&d3d, path, 1.0, true, 0, false)?;
+        let mut has_video: Option<bool> = None;
+        let mut native_w = 0u32;
+        let mut native_h = 0u32;
+        let mut time_to_first_frame_ms: Option<u64> = None;
+        let mut frames_transferred = 0u32;
+        let mut transfer_failures = 0u32;
+        let mut last_transfer_error: Option<String> = None;
+        let mut fallback_reason: Option<String> = None;
+
+        while started.elapsed() < Duration::from_millis(3500) {
+            if notify.error_fired.load(Ordering::SeqCst) {
+                let code = notify.error_code.load(Ordering::SeqCst);
+                fallback_reason = Some(format!("Media Foundation error event (code {code})"));
+                break;
+            }
+            if notify.loaded_metadata.swap(false, Ordering::SeqCst) {
+                unsafe {
+                    let hv = engine.HasVideo().as_bool();
+                    has_video = Some(hv);
+                    let _ = engine.GetNativeVideoSize(Some(&mut native_w), Some(&mut native_h));
+                    if !hv {
+                        fallback_reason = Some(
+                            "Media Foundation could not decode this video stream (audio-only)"
+                                .to_string(),
+                        );
+                        break;
+                    }
+                }
+            }
+            let tick = unsafe { engine.OnVideoStreamTick() };
+            let has_new_frame = matches!(tick, Ok(pts) if pts >= 0);
+            let hinted = notify.first_frame_ready.swap(false, Ordering::SeqCst)
+                || notify.loaded_data.swap(false, Ordering::SeqCst)
+                || notify.can_play.swap(false, Ordering::SeqCst);
+            if has_new_frame || (frames_transferred == 0 && hinted) {
+                unsafe {
+                    if native_w == 0 || native_h == 0 {
+                        let _ = engine.GetNativeVideoSize(Some(&mut native_w), Some(&mut native_h));
+                    }
+                    let (sw, sh) = if native_w > 0 && native_h > 0 {
+                        (native_w, native_h)
+                    } else {
+                        (1280, 720)
+                    };
+                    let rects = compute_fit_rects(sw, sh, 1280, 720, FitMode::Contain);
+                    let black = MFARGB {
+                        rgbBlue: 0,
+                        rgbGreen: 0,
+                        rgbRed: 0,
+                        rgbAlpha: 255,
+                    };
+                    match engine.TransferVideoFrame(
+                        &tex,
+                        Some(&rects.src_norm),
+                        &rects.dst_px,
+                        Some(&black),
+                    ) {
+                        Ok(()) => {
+                            frames_transferred += 1;
+                            if time_to_first_frame_ms.is_none() {
+                                time_to_first_frame_ms =
+                                    Some(started.elapsed().as_millis() as u64);
+                            }
+                            if frames_transferred >= 5 {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            transfer_failures += 1;
+                            last_transfer_error =
+                                Some(format!("{e} (0x{:08X})", e.code().0 as u32));
+                        }
+                    }
+                }
+            }
+            if frames_transferred == 0 {
+                let elapsed = started.elapsed();
+                let playback_time = unsafe { engine.GetCurrentTime() };
+                if playback_time > 0.6 && elapsed >= Duration::from_millis(800) {
+                    fallback_reason = Some(format!(
+                        "Video clock advancing ({playback_time:.2}s) with no decoded frame after {}ms",
+                        elapsed.as_millis()
+                    ));
+                    break;
+                }
+                if transfer_failures >= 15 && elapsed >= Duration::from_millis(500) {
+                    fallback_reason = Some(format!(
+                        "TransferVideoFrame failed {transfer_failures} times ({})",
+                        last_transfer_error.as_deref().unwrap_or("unknown error")
+                    ));
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(16));
+        }
+
+        let error_fired = notify.error_fired.load(Ordering::SeqCst);
+        let error_code = notify.error_code.load(Ordering::SeqCst);
+        let final_playback_time = unsafe { engine.GetCurrentTime() };
+        if has_video.is_none() {
+            has_video = Some(unsafe { engine.HasVideo().as_bool() });
+        }
+        unsafe {
+            let _ = engine.Pause();
+            let _ = engine.Shutdown();
+        }
+        drop(engine);
+        drop(tex);
+        drop(d3d);
+
+        let would_fallback = fallback_reason.is_some() || frames_transferred == 0;
+        Ok(serde_json::json!({
+            "path": path,
+            "mf_url": file_path_to_mf_url(path),
+            "has_video": has_video,
+            "native_size": format!("{native_w}x{native_h}"),
+            "time_to_first_frame_ms": time_to_first_frame_ms,
+            "frames_transferred": frames_transferred,
+            "transfer_failures": transfer_failures,
+            "last_transfer_error": last_transfer_error,
+            "playback_time_secs": (final_playback_time * 100.0).round() / 100.0,
+            "error_fired": error_fired,
+            "error_code": error_code,
+            "would_fallback_to_webview": would_fallback,
+            "fallback_reason": fallback_reason,
+        }))
+    })();
+
+    unsafe {
+        let _ = MFShutdown();
+        CoUninitialize();
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_file_path_to_mf_url_encoding() {
+        assert_eq!(
+            file_path_to_mf_url("C:\\Users\\topra\\Videos\\clip.mp4"),
+            "file:///C:/Users/topra/Videos/clip.mp4"
+        );
+        assert_eq!(
+            file_path_to_mf_url("C:\\Users\\Masaüstü\\my clip #1?v=2%ok.mp4"),
+            "file:///C:/Users/Masa%C3%BCst%C3%BC/my%20clip%20%231%3Fv=2%25ok.mp4"
+        );
+        assert_eq!(
+            file_path_to_mf_url("\\\\server\\share\\video 1.mp4"),
+            "file://server/share/video%201.mp4"
+        );
+        assert_eq!(
+            file_path_to_mf_url("https://example.com/a.mp4"),
+            "https://example.com/a.mp4"
+        );
+    }
 
     #[test]
     fn test_hlsl_shaders_compile_cleanly() {

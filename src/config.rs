@@ -744,6 +744,12 @@ impl AppConfig {
                 self.library.push(item);
             }
         }
+        self.general.language = if self.general.language.trim().to_ascii_lowercase().starts_with("tr")
+        {
+            "tr".to_string()
+        } else {
+            "en".to_string()
+        };
         self.performance.resolution_scale = match self.performance.resolution_scale {
             0..=62 => 50,
             63..=87 => 75,
@@ -1023,5 +1029,25 @@ mod tests {
         parsed.performance.apply_preset(PerformancePreset::High);
         assert!(parsed.performance.monitor_overrides.is_empty());
         assert_eq!(parsed.performance.effective_fps_cap("M2"), 60);
+    }
+
+    #[test]
+    fn language_sanitizes_to_supported_locales() {
+        let mut cfg = AppConfig::default();
+        cfg.general.language = "tr".to_string();
+        cfg.sanitize();
+        assert_eq!(cfg.general.language, "tr");
+
+        cfg.general.language = "TR-tr".to_string();
+        cfg.sanitize();
+        assert_eq!(cfg.general.language, "tr");
+
+        cfg.general.language = "en".to_string();
+        cfg.sanitize();
+        assert_eq!(cfg.general.language, "en");
+
+        cfg.general.language = "fr".to_string();
+        cfg.sanitize();
+        assert_eq!(cfg.general.language, "en");
     }
 }

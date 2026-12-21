@@ -222,6 +222,29 @@ fn main() {
     let smoke_test = args.iter().any(|a| a == "--smoke-test");
     let start_minimized_arg = args.iter().any(|a| a == "--minimized");
 
+    if let Some(pos) = args.iter().position(|a| a == "--probe-video") {
+        unsafe {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+        let Some(video_path) = args.get(pos + 1) else {
+            eprintln!("Usage: wallpaperio.exe --probe-video <path>");
+            std::process::exit(2);
+        };
+        match native_renderer::probe_video_playback(video_path) {
+            Ok(report) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string())
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("Probe failed: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if smoke_test {
         unsafe {
             let _ = AttachConsole(ATTACH_PARENT_PROCESS);
@@ -900,7 +923,7 @@ impl AppState {
             } else {
                 // Switch Native D3D11 -> WebView2 (HTML/Web URL/GIF/fallback codec).
                 if let Some(ref eng) = self.native_engine {
-                    eng.remove_surface(&host_key);
+                    eng.remove_surface_sync(&host_key);
                 }
                 match self.create_webview_host_panel(&host_key, hwnd) {
                     Ok(panel) => {
@@ -975,6 +998,18 @@ impl AppState {
         let len = self.wallpaper_hosts.len();
         for i in 0..len {
             self.push_wallpaper_to_host(i);
+        }
+    }
+
+    fn push_wallpaper_for_target(&mut self, key: &str) {
+        if self.config.monitor_layout_mode == MonitorLayoutMode::PerMonitor {
+            if let Some(idx) = self.wallpaper_hosts.iter().position(|h| h.key == key) {
+                self.push_wallpaper_to_host(idx);
+                self.apply_monitor_states_to_hosts();
+            }
+        } else {
+            self.push_wallpaper_to_all_hosts();
+            self.apply_monitor_states_to_hosts();
         }
     }
 
@@ -1319,18 +1354,22 @@ impl AppState {
                         let new_id = item.id.clone();
                         self.config.library.push(item);
 
+                        let mut assigned_key: Option<String> = None;
                         if let Some(target_mon) = auto_assign_monitor_id {
                             let key = match self.config.monitor_layout_mode {
                                 MonitorLayoutMode::Span => SPAN_KEY.to_string(),
                                 MonitorLayoutMode::Duplicate => ALL_KEY.to_string(),
                                 MonitorLayoutMode::PerMonitor => target_mon,
                             };
-                            let entry = self.config.monitor_assignments.entry(key).or_default();
+                            let entry = self.config.monitor_assignments.entry(key.clone()).or_default();
                             entry.wallpaper_id = new_id.clone();
+                            assigned_key = Some(key);
                         }
 
                         self.save_config();
-                        self.push_wallpaper_to_all_hosts();
+                        if let Some(ref key) = assigned_key {
+                            self.push_wallpaper_for_target(key);
+                        }
                         self.yt_progress = YoutubeJobProgress {
                             running: false,
                             stage: "done".to_string(),
@@ -1478,10 +1517,12 @@ impl AppState {
                 .filter(|s| s.state == PlaybackState::Playing)
                 .count();
             let total = self.monitors.len().max(1);
-            let tip = if self.is_all_manually_paused() {
-                "Wallpaperio — Paused".to_string()
-            } else {
-                format!("Wallpaperio — {active}/{total} monitors playing")
+            let is_tr = self.config.general.language.eq_ignore_ascii_case("tr");
+            let tip = match (is_tr, self.is_all_manually_paused()) {
+                (true, true) => "Wallpaperio — Duraklatıldı".to_string(),
+                (true, false) => format!("Wallpaperio — {active}/{total} ekran oynatılıyor"),
+                (false, true) => "Wallpaperio — Paused".to_string(),
+                (false, false) => format!("Wallpaperio — {active}/{total} monitors playing"),
             };
             tray.update_tooltip(&tip);
         }
@@ -1601,12 +1642,11 @@ impl AppState {
                 let entry = self
                     .config
                     .monitor_assignments
-                    .entry(key)
+                    .entry(key.clone())
                     .or_default();
                 entry.wallpaper_id = wallpaper_id;
                 self.save_config();
-                self.push_wallpaper_to_all_hosts();
-                telemetry::trim_process_tree_working_sets();
+                self.push_wallpaper_for_target(&key);
                 self.last_applied_rgb = None;
                 self.send_toast("success", "Wallpaper applied.");
                 self.send_state_snapshot();
@@ -1639,7 +1679,7 @@ impl AppState {
                 self.save_config();
 
                 if wp_changed {
-                    self.push_wallpaper_to_all_hosts();
+                    self.push_wallpaper_for_target(&key);
                 } else {
                     let (muted, volume) = compute_effective_audio(
                         self.config.performance.mute_all_audio,
@@ -1727,6 +1767,7 @@ impl AppState {
                 }
                 self.save_config();
                 self.sync_shared_gm();
+                self.update_tray_tooltip();
                 self.send_toast("success", "General settings saved.");
                 self.send_state_snapshot();
             }
@@ -2692,6 +2733,7 @@ unsafe extern "system" fn control_wnd_proc(
                             chosen = tray.show_context_menu(
                                 app.is_all_manually_paused(),
                                 app.config.game_mode.enabled,
+                                app.config.general.language.eq_ignore_ascii_case("tr"),
                             );
                         }
                     });

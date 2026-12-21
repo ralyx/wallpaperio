@@ -11,7 +11,7 @@
 
   <div class="app-shell">
     <!-- Left Sidebar -->
-    <aside class="sidebar" aria-label="Primary navigation">
+    <aside class="sidebar" aria-label="Primary navigation" data-i18n-aria-label="aria.primary_nav">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
           <svg viewBox="0 0 32 32" fill="none">
@@ -32,11 +32,11 @@
         </div>
         <div class="brand-text">
           <span class="brand-name">Wallpaperio</span>
-          <span class="brand-sub">Win 11 Engine</span>
+          <span class="brand-sub" data-i18n="brand.sub">Win 11 Engine</span>
         </div>
       </div>
 
-      <nav class="nav-list" role="tablist" aria-label="Sections">
+      <nav class="nav-list" role="tablist" aria-label="Sections" data-i18n-aria-label="aria.sections">
         <button class="nav-item active" type="button" role="tab" aria-selected="true" aria-controls="tab-library" data-tab="library">
           <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="2.5" y="3" width="6.5" height="6.5" rx="1.5"/>
@@ -44,7 +44,7 @@
             <rect x="2.5" y="11" width="6.5" height="6.5" rx="1.5"/>
             <rect x="11" y="11" width="6.5" height="6.5" rx="1.5"/>
           </svg>
-          <span class="nav-label">Library</span>
+          <span class="nav-label" data-i18n="nav.library">Library</span>
         </button>
 
         <button class="nav-item" type="button" role="tab" aria-selected="false" aria-controls="tab-performance" data-tab="performance">
@@ -53,7 +53,7 @@
             <path d="M3.2 14.2A7.5 7.5 0 1 1 16.8 14.2"/>
             <circle cx="10" cy="13.5" r="1.3" fill="currentColor"/>
           </svg>
-          <span class="nav-label">Performance</span>
+          <span class="nav-label" data-i18n="nav.performance">Performance</span>
         </button>
 
         <button class="nav-item" type="button" role="tab" aria-selected="false" aria-controls="tab-game-mode" data-tab="game-mode">
@@ -63,7 +63,7 @@
             <circle cx="13.2" cy="9.4" r="0.65" fill="currentColor"/>
             <circle cx="14.7" cy="11.1" r="0.65" fill="currentColor"/>
           </svg>
-          <span class="nav-label">Game Mode</span>
+          <span class="nav-label" data-i18n="nav.game_mode">Game Mode</span>
         </button>
 
         <button class="nav-item" type="button" role="tab" aria-selected="false" aria-controls="tab-general" data-tab="general">
@@ -71,7 +71,7 @@
             <circle cx="10" cy="10" r="2.7"/>
             <path d="M10 2.6v1.8M10 15.6v1.8M2.6 10h1.8M15.6 10h1.8M4.8 4.8l1.3 1.3M13.9 13.9l1.3 1.3M15.2 4.8l-1.3 1.3M6.1 13.9l-1.3 1.3"/>
           </svg>
-          <span class="nav-label">General</span>
+          <span class="nav-label" data-i18n="nav.general">General</span>
         </button>
       </nav>
 
@@ -80,9 +80,9 @@
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3.5 5.2A2.2 2.2 0 0 1 5.7 3h8.6a2.2 2.2 0 0 1 2.2 2.2v6.1a2.2 2.2 0 0 1-2.2 2.2H9l-3.7 3v-3H5.7a2.2 2.2 0 0 1-2.2-2.2V5.2Z"/>
           </svg>
-          <span class="nav-label">Send Feedback</span>
+          <span class="nav-label" data-i18n="nav.feedback">Send Feedback</span>
         </button>
-        <div class="sidebar-version" id="sidebar-version">v0.2.0</div>
+        <div class="sidebar-version" id="sidebar-version">v0.2.1</div>
       </div>
     </aside>
 
@@ -98,7 +98,7 @@
             <span class="status-dot" aria-hidden="true"></span>
             <span id="global-status-text">Connecting...</span>
           </div>
-          <button type="button" class="btn btn-icon" id="btn-topbar-reattach" title="Re-attach wallpapers to desktop" aria-label="Re-attach wallpapers">
+          <button type="button" class="btn btn-icon" id="btn-topbar-reattach" title="Re-attach wallpapers to desktop" data-i18n-title="topbar.reattach_title" aria-label="Re-attach wallpapers" data-i18n-aria-label="topbar.reattach_aria">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6L16.5 7"/>
               <path d="M16.5 3.2V7h-3.8"/>
@@ -116,22 +116,22 @@
 
       <main class="content" id="content-scroll">
         <!-- TAB 1: LIBRARY -->
-        <section id="tab-library" class="tab-panel active" role="tabpanel" aria-label="Library">
+        <section id="tab-library" class="tab-panel active" role="tabpanel" aria-label="Library" data-i18n-aria-label="nav.library">
           <!-- Multi-Monitor Map & Layout -->
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>Display Layout</h2>
+                <h2 data-i18n="lib.layout_title">Display Layout</h2>
                 <p class="card-desc" id="target-hint">Click a display to assign wallpapers and customize options.</p>
               </div>
-              <div class="segmented" role="group" aria-label="Monitor layout mode" id="layout-mode-group">
-                <button type="button" class="seg-btn active" data-layout="per_monitor">Per-Monitor</button>
-                <button type="button" class="seg-btn" data-layout="span">Span</button>
-                <button type="button" class="seg-btn" data-layout="duplicate">Duplicate</button>
+              <div class="segmented" role="group" aria-label="Monitor layout mode" data-i18n-aria-label="aria.layout_mode" id="layout-mode-group">
+                <button type="button" class="seg-btn active" data-layout="per_monitor" data-i18n="lib.layout_per_monitor">Per-Monitor</button>
+                <button type="button" class="seg-btn" data-layout="span" data-i18n="lib.layout_span">Span</button>
+                <button type="button" class="seg-btn" data-layout="duplicate" data-i18n="lib.layout_duplicate">Duplicate</button>
               </div>
             </div>
-            <div class="monitor-map-stage" id="monitor-map" aria-label="Connected monitors layout map">
-              <div class="monitor-empty">Waiting for display topology…</div>
+            <div class="monitor-map-stage" id="monitor-map" aria-label="Connected monitors layout map" data-i18n-aria-label="aria.monitor_map">
+              <div class="monitor-empty" data-i18n="lib.waiting_topology">Waiting for display topology…</div>
             </div>
           </div>
 
@@ -144,48 +144,48 @@
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span class="badge badge-subtle" id="opt-audio-status">Sound 70%</span>
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-pause-monitor" title="Pause or resume only this display">
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-pause-monitor" title="Pause or resume only this display" data-i18n-title="lib.pause_mon_title">
                   <svg id="pause-monitor-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                     <rect x="5" y="4" width="3.5" height="12" rx="1"/>
                     <rect x="11.5" y="4" width="3.5" height="12" rx="1"/>
                   </svg>
                   <span id="pause-monitor-label">Pause Display</span>
                 </button>
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-test-audio" title="Play a short chime through the wallpaper renderer to verify Windows Volume Mixer output">Test Sound</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-test-audio" title="Play a short chime through the wallpaper renderer to verify Windows Volume Mixer output" data-i18n-title="lib.test_audio_title" data-i18n="lib.test_audio">Test Sound</button>
                 <div class="badge badge-subtle" id="selected-monitor-badge">Per-Monitor</div>
               </div>
             </div>
             <div class="options-grid">
               <div class="field">
-                <label for="opt-fit">Fit Mode</label>
+                <label for="opt-fit" data-i18n="lib.fit_mode">Fit Mode</label>
                 <select id="opt-fit" class="select">
-                  <option value="cover">Cover (Fill &amp; Crop)</option>
-                  <option value="contain">Contain (Fit Inside)</option>
-                  <option value="fill">Fill (Stretch)</option>
+                  <option value="cover" data-i18n="lib.fit_cover">Cover (Fill &amp; Crop)</option>
+                  <option value="contain" data-i18n="lib.fit_contain">Contain (Fit Inside)</option>
+                  <option value="fill" data-i18n="lib.fit_fill">Fill (Stretch)</option>
                 </select>
               </div>
               <div class="field">
-                <label for="opt-speed">Playback Speed <span class="val-pill" id="opt-speed-val">1.00×</span></label>
+                <label for="opt-speed"><span data-i18n="lib.playback_speed">Playback Speed</span> <span class="val-pill" id="opt-speed-val">1.00×</span></label>
                 <input type="range" id="opt-speed" class="slider" min="0.25" max="2.0" step="0.05" value="1.0" />
               </div>
               <div class="field">
-                <label for="opt-volume">Display Volume <span class="val-pill" id="opt-volume-val">0%</span></label>
+                <label for="opt-volume"><span data-i18n="lib.display_volume">Display Volume</span> <span class="val-pill" id="opt-volume-val">0%</span></label>
                 <input type="range" id="opt-volume" class="slider" min="0" max="100" step="1" value="0" />
               </div>
               <div class="field field-inline-toggles">
                 <label class="toggle-row compact">
-                  <span class="toggle-label-text">Mute Audio</span>
+                  <span class="toggle-label-text" data-i18n="lib.mute_audio">Mute Audio</span>
                   <input type="checkbox" id="opt-muted" class="switch" />
                 </label>
                 <label class="toggle-row compact">
-                  <span class="toggle-label-text">Ken Burns (Images)</span>
+                  <span class="toggle-label-text" data-i18n="lib.ken_burns">Ken Burns (Images)</span>
                   <input type="checkbox" id="opt-ken-burns" class="switch" checked />
                 </label>
               </div>
             </div>
             <div class="inline-alert" id="master-mute-warning" hidden>
-              <span>Master audio is currently muted (or Global Volume is 0%), so videos will not produce sound.</span>
-              <button type="button" class="btn btn-sm btn-accent" id="btn-unmute-master">Unmute Master</button>
+              <span data-i18n="lib.master_mute_warn">Master audio is currently muted (or Global Volume is 0%), so videos will not produce sound.</span>
+              <button type="button" class="btn btn-sm btn-accent" id="btn-unmute-master" data-i18n="lib.unmute_master">Unmute Master</button>
             </div>
           </div>
 
@@ -196,12 +196,12 @@
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M10 4v12M4 10h12"/>
                 </svg>
-                Add Local File
+                <span data-i18n="lib.add_local">Add Local File</span>
               </button>
               <form id="form-add-url" class="url-form" autocomplete="off">
-                <input type="url" id="input-web-url" class="input" placeholder="https://example.com/shader-or-live-page" aria-label="Web wallpaper URL" required />
-                <input type="text" id="input-web-name" class="input input-name" placeholder="Name (optional)" aria-label="Wallpaper name" />
-                <button type="submit" class="btn btn-secondary">Add Web URL</button>
+                <input type="url" id="input-web-url" class="input" placeholder="https://example.com/shader-or-live-page" data-i18n-placeholder="lib.web_url_ph" aria-label="Web wallpaper URL" data-i18n-aria-label="aria.web_url" required />
+                <input type="text" id="input-web-name" class="input input-name" placeholder="Name (optional)" data-i18n-placeholder="lib.web_name_ph" aria-label="Wallpaper name" data-i18n-aria-label="aria.web_name" />
+                <button type="submit" class="btn btn-secondary" data-i18n="lib.add_url">Add Web URL</button>
               </form>
             </div>
             <div class="dropzone-hint" id="library-dropzone">
@@ -209,7 +209,7 @@
                 <path d="M10 13V4m0 0l-3 3m3-3l3 3"/>
                 <path d="M3.5 13.5v1.5A2 2 0 0 0 5.5 17h9a2 2 0 0 0 2-2v-1.5"/>
               </svg>
-              <span>Tip: Supports MP4, WebM, GIF, animated WebP, PNG/JPG, local HTML, or Web URLs. Drop a URL here or use <strong>Add Local File</strong> to browse.</span>
+              <span data-i18n-html="lib.dropzone_tip">Tip: Supports MP4, WebM, GIF, animated WebP, PNG/JPG, local HTML, or Web URLs. Drop a URL here or use <strong>Add Local File</strong> to browse.</span>
             </div>
           </div>
 
@@ -218,10 +218,10 @@
             <div class="card-header yt-card-header">
               <div class="yt-title-block">
                 <div class="yt-title-row">
-                  <h2>Import from YouTube</h2>
-                  <span class="badge badge-warning">Experimental Trimmer</span>
+                  <h2 data-i18n="yt.title">Import from YouTube</h2>
+                  <span class="badge badge-warning" data-i18n="yt.exp_badge">Experimental Trimmer</span>
                 </div>
-                <p class="card-desc">Download HD videos, Shorts, or Clips directly into your local wallpaper library.</p>
+                <p class="card-desc" data-i18n="yt.desc">Download HD videos, Shorts, or Clips directly into your local wallpaper library.</p>
               </div>
               <div class="yt-status-chips">
                 <span class="badge badge-subtle yt-tool-chip" id="yt-chip-ytdlp">yt-dlp: Checking…</span>
@@ -233,20 +233,20 @@
             <div class="yt-tools-bar">
               <button type="button" class="btn btn-sm btn-primary" id="btn-yt-install" hidden>Install Tools (winget)</button>
               <button type="button" class="btn btn-sm btn-secondary" id="btn-yt-update" hidden>Update yt-dlp</button>
-              <button type="button" class="btn btn-sm btn-secondary" id="btn-yt-open-downloads">Open Folder</button>
-              <button type="button" class="btn btn-sm btn-secondary" id="btn-yt-check">Refresh</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-yt-open-downloads" data-i18n="yt.open_folder">Open Folder</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-yt-check" data-i18n="yt.refresh">Refresh</button>
             </div>
 
             <div class="yt-console" id="yt-tools-console" hidden>
               <div class="console-header">
                 <span id="yt-tools-status">Tool output</span>
-                <button type="button" class="btn btn-sm yt-console-close" id="btn-yt-console-close" aria-label="Hide tool log">Hide</button>
+                <button type="button" class="btn btn-sm yt-console-close" id="btn-yt-console-close" aria-label="Hide tool log" data-i18n-aria-label="aria.hide_tool_log" data-i18n="yt.hide">Hide</button>
               </div>
               <pre class="console-body" id="yt-tools-log"></pre>
             </div>
 
             <form id="form-yt-fetch" class="yt-fetch-form" autocomplete="off">
-              <input type="url" id="yt-url-input" class="input" placeholder="https://www.youtube.com/watch?v=... or /clip/... or /shorts/..." aria-label="YouTube URL" required />
+              <input type="url" id="yt-url-input" class="input" placeholder="https://www.youtube.com/watch?v=... or /clip/... or /shorts/..." data-i18n-placeholder="yt.url_ph" aria-label="YouTube URL" data-i18n-aria-label="aria.yt_url" required />
               <button type="submit" class="btn btn-accent" id="btn-yt-fetch">Fetch Preview</button>
             </form>
 
@@ -254,8 +254,8 @@
 
             <div class="yt-preview-card" id="yt-preview-card" hidden>
               <div class="yt-preview-media">
-                <img id="yt-prev-thumb" class="yt-prev-thumb" alt="YouTube preview thumbnail" referrerpolicy="no-referrer" />
-                <span class="badge badge-accent yt-prev-clip-badge" id="yt-prev-clip-badge" hidden>Clip</span>
+                <img id="yt-prev-thumb" class="yt-prev-thumb" alt="YouTube preview thumbnail" data-i18n-aria-label="aria.yt_thumb" referrerpolicy="no-referrer" />
+                <span class="badge badge-accent yt-prev-clip-badge" id="yt-prev-clip-badge" hidden data-i18n="yt.clip">Clip</span>
               </div>
               <div class="yt-preview-body">
                 <div class="yt-prev-title" id="yt-prev-title"></div>
@@ -264,15 +264,15 @@
             </div>
 
             <div class="inline-alert yt-long-warn" id="yt-long-warn" hidden>
-              <span>This video is over 2 minutes long. Consider enabling the Clip Trimmer below to save disk space and keep loops snappy.</span>
-              <button type="button" class="btn btn-sm btn-accent" id="btn-yt-enable-trim">Enable Trimmer</button>
+              <span data-i18n="yt.long_warn">This video is over 2 minutes long. Consider enabling the Clip Trimmer below to save disk space and keep loops snappy.</span>
+              <button type="button" class="btn btn-sm btn-accent" id="btn-yt-enable-trim" data-i18n="yt.enable_trim">Enable Trimmer</button>
             </div>
 
             <div class="yt-options-grid">
               <div class="field">
-                <label for="yt-quality">Quality / Resolution</label>
+                <label for="yt-quality" data-i18n="yt.quality">Quality / Resolution</label>
                 <select id="yt-quality" class="select">
-                  <option value="0">Auto (Match Display)</option>
+                  <option value="0" data-i18n="yt.quality_auto">Auto (Match Display)</option>
                   <option value="720">720p HD</option>
                   <option value="1080" selected>1080p Full HD</option>
                   <option value="1440">1440p QHD</option>
@@ -280,16 +280,16 @@
                 </select>
               </div>
               <div class="field">
-                <label for="yt-custom-name">Custom Title <span class="hint-inline">(optional)</span></label>
-                <input type="text" id="yt-custom-name" class="input" placeholder="Leave blank to use video title" aria-label="Custom wallpaper title" />
+                <label for="yt-custom-name"><span data-i18n="yt.custom_title">Custom Title</span> <span class="hint-inline" data-i18n="common.optional">(optional)</span></label>
+                <input type="text" id="yt-custom-name" class="input" placeholder="Leave blank to use video title" data-i18n-placeholder="yt.custom_title_ph" aria-label="Custom wallpaper title" data-i18n-aria-label="aria.yt_custom_title" />
               </div>
               <div class="field field-inline-toggles">
                 <label class="toggle-row compact">
-                  <span class="toggle-label-text">Include Audio</span>
+                  <span class="toggle-label-text" data-i18n="yt.include_audio">Include Audio</span>
                   <input type="checkbox" id="yt-include-audio" class="switch" checked />
                 </label>
                 <label class="toggle-row compact">
-                  <span class="toggle-label-text">Auto-Apply to Selected Display</span>
+                  <span class="toggle-label-text" data-i18n="yt.auto_apply">Auto-Apply to Selected Display</span>
                   <input type="checkbox" id="yt-auto-apply" class="switch" checked />
                 </label>
               </div>
@@ -298,27 +298,27 @@
             <div class="yt-trim-box">
               <div class="yt-trim-head">
                 <div class="yt-trim-title-wrap">
-                  <span class="toggle-title">Clip Trimmer</span>
-                  <span class="badge badge-warning">Experimental</span>
+                  <span class="toggle-title" data-i18n="yt.trimmer_title">Clip Trimmer</span>
+                  <span class="badge badge-warning" data-i18n="yt.experimental">Experimental</span>
                   <span class="val-pill" id="yt-trim-duration">25s clip</span>
                 </div>
-                <input type="checkbox" id="yt-trim-enabled" class="switch" aria-label="Enable Experimental Clip Trimmer" />
+                <input type="checkbox" id="yt-trim-enabled" class="switch" aria-label="Enable Experimental Clip Trimmer" data-i18n-aria-label="aria.yt_trim" />
               </div>
               <div class="yt-trim-controls is-disabled" id="yt-trim-controls">
                 <div class="yt-trim-inputs">
                   <div class="field yt-trim-field">
-                    <label for="yt-trim-start">Start (MM:SS)</label>
+                    <label for="yt-trim-start" data-i18n="yt.trim_start">Start (MM:SS)</label>
                     <input type="text" id="yt-trim-start" class="input mono" value="00:00" placeholder="00:00" disabled />
                   </div>
                   <div class="field yt-trim-field">
-                    <label for="yt-trim-end">End (MM:SS)</label>
+                    <label for="yt-trim-end" data-i18n="yt.trim_end">End (MM:SS)</label>
                     <input type="text" id="yt-trim-end" class="input mono" value="00:25" placeholder="00:25" disabled />
                   </div>
                 </div>
                 <div class="pill-group yt-preset-row">
-                  <button type="button" class="pill-btn yt-preset-btn" id="yt-preset-15" disabled>First 15s</button>
-                  <button type="button" class="pill-btn yt-preset-btn" id="yt-preset-30" disabled>First 30s</button>
-                  <button type="button" class="pill-btn yt-preset-btn" id="yt-preset-mid" disabled>Middle 20s</button>
+                  <button type="button" class="pill-btn yt-preset-btn" id="yt-preset-15" disabled data-i18n="yt.preset_15">First 15s</button>
+                  <button type="button" class="pill-btn yt-preset-btn" id="yt-preset-30" disabled data-i18n="yt.preset_30">First 30s</button>
+                  <button type="button" class="pill-btn yt-preset-btn" id="yt-preset-mid" disabled data-i18n="yt.preset_mid">Middle 20s</button>
                 </div>
               </div>
             </div>
@@ -326,22 +326,22 @@
             <div class="yt-crossfade-row">
               <label class="toggle-row yt-crossfade-toggle">
                 <div>
-                  <span class="toggle-title">Seamless Loop Crossfade</span>
-                  <span class="toggle-sub">Blends the end of the clip into the beginning for a smoother loop.</span>
+                  <span class="toggle-title" data-i18n="yt.crossfade_title">Seamless Loop Crossfade</span>
+                  <span class="toggle-sub" data-i18n="yt.crossfade_sub">Blends the end of the clip into the beginning for a smoother loop.</span>
                 </div>
                 <input type="checkbox" id="yt-crossfade-enabled" class="switch" />
               </label>
               <div class="yt-crossfade-slider-wrap">
-                <label for="yt-crossfade-secs">Fade Duration <span class="val-pill" id="yt-crossfade-val">1.0 s</span></label>
+                <label for="yt-crossfade-secs"><span data-i18n="yt.fade_duration">Fade Duration</span> <span class="val-pill" id="yt-crossfade-val">1.0 s</span></label>
                 <input type="range" id="yt-crossfade-secs" class="slider" min="0.5" max="2.5" step="0.1" value="1.0" disabled />
               </div>
-              <p class="yt-crossfade-note" id="yt-crossfade-note" hidden>Requires <code>ffmpeg</code> to process seamless loop crossfades.</p>
+              <p class="yt-crossfade-note" id="yt-crossfade-note" hidden data-i18n-html="yt.crossfade_note">Requires <code>ffmpeg</code> to process seamless loop crossfades.</p>
             </div>
 
             <div class="yt-download-bar">
               <div class="yt-download-actions">
                 <button type="button" class="btn btn-primary yt-btn-download" id="btn-yt-download">Download &amp; Add to Library</button>
-                <button type="button" class="btn btn-danger" id="btn-yt-cancel" hidden>Cancel</button>
+                <button type="button" class="btn btn-danger" id="btn-yt-cancel" hidden data-i18n="common.cancel">Cancel</button>
               </div>
               <div class="yt-progress-wrap" id="yt-progress-wrap" hidden>
                 <div class="yt-progress-top">
@@ -358,36 +358,36 @@
 
           <!-- Library Grid -->
           <div class="library-section-header">
-            <h2>Wallpaper Library</h2>
+            <h2 data-i18n="lib.section_title">Wallpaper Library</h2>
             <span class="count-pill" id="library-count">0 items</span>
           </div>
           <div class="wallpaper-grid" id="wallpaper-grid"></div>
         </section>
 
         <!-- TAB 2: PERFORMANCE -->
-        <section id="tab-performance" class="tab-panel" role="tabpanel" aria-label="Performance" hidden>
+        <section id="tab-performance" class="tab-panel" role="tabpanel" aria-label="Performance" data-i18n-aria-label="nav.performance" hidden>
           <!-- Live Telemetry Stats Bar -->
           <div class="card telemetry-card" id="telemetry-card">
             <div class="telemetry-header">
               <div class="telemetry-title-wrap">
                 <span class="status-dot" aria-hidden="true"></span>
-                <h2>Live Telemetry</h2>
+                <h2 data-i18n="perf.tel_title">Live Telemetry</h2>
               </div>
               <div class="btn-row">
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-trim-memory" title="Trim idle WebView2 memory pages and reclaim cache">Optimize RAM</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-trim-memory" title="Trim idle WebView2 memory pages and reclaim cache" data-i18n-title="perf.trim_title" data-i18n="perf.trim_btn">Optimize RAM</button>
                 <span class="badge badge-subtle" id="tel-hw-badge">Hardware Decode</span>
               </div>
             </div>
             <div class="telemetry-grid">
               <div class="telemetry-stat">
-                <span class="info-label">Wallpaperio RAM (Private)</span>
+                <span class="info-label" data-i18n="perf.ram_label">Wallpaperio RAM (Private)</span>
                 <span class="telemetry-value" id="tel-ram-total">— MB</span>
                 <span class="telemetry-sub" id="tel-ram-detail">Measuring process tree…</span>
               </div>
               <div class="telemetry-stat">
-                <span class="info-label">Active GPU Decode Mode</span>
+                <span class="info-label" data-i18n="perf.gpu_mode_label">Active GPU Decode Mode</span>
                 <span class="telemetry-value telemetry-mode" id="tel-gpu-mode">—</span>
-                <span class="telemetry-sub" id="tel-mode-sub">Updates every 1.5s while window is visible</span>
+                <span class="telemetry-sub" id="tel-mode-sub" data-i18n="perf.mode_sub">Updates every 1.5s while window is visible</span>
               </div>
             </div>
             <div class="telemetry-monitors" id="tel-monitors-list">
@@ -398,42 +398,42 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>Performance Presets</h2>
-                <p class="card-desc">Balance visual smoothness against GPU, CPU, and battery draw.</p>
+                <h2 data-i18n="perf.presets_title">Performance Presets</h2>
+                <p class="card-desc" data-i18n="perf.presets_desc">Balance visual smoothness against GPU, CPU, and battery draw.</p>
               </div>
             </div>
             <div class="preset-grid" id="preset-grid">
               <button type="button" class="preset-card" data-preset="low">
                 <div class="preset-top">
-                  <span class="preset-title">Low</span>
-                  <span class="badge badge-subtle">Eco</span>
+                  <span class="preset-title" data-i18n="perf.preset_low">Low</span>
+                  <span class="badge badge-subtle" data-i18n="perf.preset_low_badge">Eco</span>
                 </div>
-                <p class="preset-specs">15 FPS · 50% scale · Idle priority</p>
-                <p class="preset-desc">Minimal GPU usage, ideal for laptops on battery or heavy multitasking.</p>
+                <p class="preset-specs" data-i18n="perf.preset_low_specs">15 FPS · 50% scale · Idle priority</p>
+                <p class="preset-desc" data-i18n="perf.preset_low_desc">Minimal GPU usage, ideal for laptops on battery or heavy multitasking.</p>
               </button>
               <button type="button" class="preset-card active" data-preset="balanced">
                 <div class="preset-top">
-                  <span class="preset-title">Balanced</span>
-                  <span class="badge badge-accent">Default</span>
+                  <span class="preset-title" data-i18n="perf.preset_balanced">Balanced</span>
+                  <span class="badge badge-accent" data-i18n="perf.preset_balanced_badge">Default</span>
                 </div>
-                <p class="preset-specs">30 FPS · 75% scale · Below Normal</p>
-                <p class="preset-desc">Crisp motion with whisper-quiet CPU/GPU usage for everyday work.</p>
+                <p class="preset-specs" data-i18n="perf.preset_balanced_specs">30 FPS · 75% scale · Below Normal</p>
+                <p class="preset-desc" data-i18n="perf.preset_balanced_desc">Crisp motion with whisper-quiet CPU/GPU usage for everyday work.</p>
               </button>
               <button type="button" class="preset-card" data-preset="high">
                 <div class="preset-top">
-                  <span class="preset-title">High</span>
-                  <span class="badge badge-subtle">Smooth</span>
+                  <span class="preset-title" data-i18n="perf.preset_high">High</span>
+                  <span class="badge badge-subtle" data-i18n="perf.preset_high_badge">Smooth</span>
                 </div>
-                <p class="preset-specs">60 FPS · 100% scale · Below Normal</p>
-                <p class="preset-desc">Full native resolution and silky 60 FPS motion on AC or battery.</p>
+                <p class="preset-specs" data-i18n="perf.preset_high_specs">60 FPS · 100% scale · Below Normal</p>
+                <p class="preset-desc" data-i18n="perf.preset_high_desc">Full native resolution and silky 60 FPS motion on AC or battery.</p>
               </button>
               <button type="button" class="preset-card" data-preset="ultra">
                 <div class="preset-top">
-                  <span class="preset-title">Ultra</span>
-                  <span class="badge badge-subtle">Uncapped</span>
+                  <span class="preset-title" data-i18n="perf.preset_ultra">Ultra</span>
+                  <span class="badge badge-subtle" data-i18n="perf.preset_ultra_badge">Uncapped</span>
                 </div>
-                <p class="preset-specs">Native Hz · 100% scale · Normal</p>
-                <p class="preset-desc">Unrestricted refresh rate with automatic power pauses disabled.</p>
+                <p class="preset-specs" data-i18n="perf.preset_ultra_specs">Native Hz · 100% scale · Normal</p>
+                <p class="preset-desc" data-i18n="perf.preset_ultra_desc">Unrestricted refresh rate with automatic power pauses disabled.</p>
               </button>
             </div>
           </div>
@@ -442,29 +442,29 @@
             <div class="card">
               <div class="card-header" style="margin-bottom: 14px;">
                 <div>
-                  <h2>Rendering</h2>
+                  <h2 data-i18n="perf.rendering_title">Rendering</h2>
                   <p class="card-desc" id="perf-render-scope-desc">Applies to all displays without custom overrides.</p>
                 </div>
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-perf-reset-override" hidden>Reset to All</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-perf-reset-override" hidden data-i18n="perf.reset_all">Reset to All</button>
               </div>
               <div class="field">
-                <label>Target Display</label>
-                <div class="pill-group" id="perf-render-target" role="group" aria-label="Target display for rendering settings">
+                <label data-i18n="perf.target_display">Target Display</label>
+                <div class="pill-group" id="perf-render-target" role="group" aria-label="Target display for rendering settings" data-i18n-aria-label="aria.perf_target">
                   <button type="button" class="pill-btn active" data-target="__all__">All Displays</button>
                 </div>
               </div>
               <div class="field">
-                <label>FPS Cap</label>
+                <label data-i18n="perf.fps_cap">FPS Cap</label>
                 <div class="pill-group" id="perf-fps-group">
                   <button type="button" class="pill-btn" data-fps="15">15</button>
                   <button type="button" class="pill-btn" data-fps="24">24</button>
                   <button type="button" class="pill-btn active" data-fps="30">30</button>
                   <button type="button" class="pill-btn" data-fps="60">60</button>
-                  <button type="button" class="pill-btn" data-fps="0">Native / Uncapped</button>
+                  <button type="button" class="pill-btn" data-fps="0" data-i18n="perf.fps_native">Native / Uncapped</button>
                 </div>
               </div>
               <div class="field">
-                <label>Resolution Scale</label>
+                <label data-i18n="perf.res_scale">Resolution Scale</label>
                 <div class="pill-group" id="perf-scale-group">
                   <button type="button" class="pill-btn" data-scale="50">50%</button>
                   <button type="button" class="pill-btn active" data-scale="75">75%</button>
@@ -472,27 +472,27 @@
                 </div>
               </div>
               <div class="field">
-                <label for="perf-video-mode">Video GPU Mode</label>
+                <label for="perf-video-mode" data-i18n="perf.video_gpu_mode">Video GPU Mode</label>
                 <select id="perf-video-mode" class="select">
-                  <option value="direct_overlay">Direct Hardware Overlay (Lowest GPU)</option>
-                  <option value="throttled_canvas">Throttled Canvas (Cap Video FPS &amp; Scale)</option>
+                  <option value="direct_overlay" data-i18n="perf.video_direct">Direct Hardware Overlay (Lowest GPU)</option>
+                  <option value="throttled_canvas" data-i18n="perf.video_throttled">Throttled Canvas (Cap Video FPS &amp; Scale)</option>
                 </select>
               </div>
               <div class="divider" style="margin: 14px 0 12px;"></div>
-              <div class="render-global-label">Global Engine (All Displays)</div>
+              <div class="render-global-label" data-i18n="perf.global_engine">Global Engine (All Displays)</div>
               <div class="field">
-                <label for="perf-priority">Process Priority</label>
+                <label for="perf-priority" data-i18n="perf.priority">Process Priority</label>
                 <select id="perf-priority" class="select">
-                  <option value="idle">Idle (Lowest impact)</option>
-                  <option value="below_normal">Below Normal (Recommended)</option>
-                  <option value="normal">Normal</option>
+                  <option value="idle" data-i18n="perf.prio_idle">Idle (Lowest impact)</option>
+                  <option value="below_normal" data-i18n="perf.prio_below">Below Normal (Recommended)</option>
+                  <option value="normal" data-i18n="perf.prio_normal">Normal</option>
                 </select>
               </div>
               <div class="toggle-list">
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Hardware Acceleration</span>
-                    <span class="toggle-sub">Uses GPU for WebView2 rendering (applies on restart).</span>
+                    <span class="toggle-title" data-i18n="perf.hw_accel">Hardware Acceleration</span>
+                    <span class="toggle-sub" data-i18n="perf.hw_accel_sub">Uses GPU for WebView2 rendering (applies on restart).</span>
                   </div>
                   <input type="checkbox" id="perf-hw-accel" class="switch" checked />
                 </label>
@@ -500,153 +500,153 @@
             </div>
 
             <div class="card">
-              <h2>Power, Session &amp; Audio</h2>
+              <h2 data-i18n="perf.power_title">Power, Session &amp; Audio</h2>
               <div class="toggle-list">
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Pause on Battery</span>
-                    <span class="toggle-sub">Automatically pause rendering when unplugged.</span>
+                    <span class="toggle-title" data-i18n="perf.pause_battery">Pause on Battery</span>
+                    <span class="toggle-sub" data-i18n="perf.pause_battery_sub">Automatically pause rendering when unplugged.</span>
                   </div>
                   <input type="checkbox" id="perf-pause-battery" class="switch" checked />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Pause on Power Saver</span>
-                    <span class="toggle-sub">Pause when Windows Battery Saver / Energy Saver is active.</span>
+                    <span class="toggle-title" data-i18n="perf.pause_saver">Pause on Power Saver</span>
+                    <span class="toggle-sub" data-i18n="perf.pause_saver_sub">Pause when Windows Battery Saver / Energy Saver is active.</span>
                   </div>
                   <input type="checkbox" id="perf-pause-saver" class="switch" checked />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Pause on Lock / RDP</span>
-                    <span class="toggle-sub">Hibernate decoding while session is locked or remote.</span>
+                    <span class="toggle-title" data-i18n="perf.pause_lock">Pause on Lock / RDP</span>
+                    <span class="toggle-sub" data-i18n="perf.pause_lock_sub">Hibernate decoding while session is locked or remote.</span>
                   </div>
                   <input type="checkbox" id="perf-pause-lock" class="switch" checked />
                 </label>
                 <div class="divider"></div>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Mute All Audio</span>
-                    <span class="toggle-sub">Master silence override across all displays.</span>
+                    <span class="toggle-title" data-i18n="perf.mute_all">Mute All Audio</span>
+                    <span class="toggle-sub" data-i18n="perf.mute_all_sub">Master silence override across all displays.</span>
                   </div>
                   <input type="checkbox" id="perf-mute-all" class="switch" />
                 </label>
               </div>
               <div class="field" style="margin-top: 14px;">
-                <label for="perf-global-vol">Global Volume <span class="val-pill" id="perf-global-vol-val">100%</span></label>
+                <label for="perf-global-vol"><span data-i18n="perf.global_vol">Global Volume</span> <span class="val-pill" id="perf-global-vol-val">100%</span></label>
                 <input type="range" id="perf-global-vol" class="slider" min="0" max="100" step="1" value="100" />
               </div>
             </div>
           </div>
 
           <div class="card tips-card">
-            <h2>GPU Optimization Tips</h2>
+            <h2 data-i18n="perf.tips_title">GPU Optimization Tips</h2>
             <ul class="tips-list">
-              <li><strong>Hardware Acceleration ON + Direct Hardware Overlay</strong> uses your GPU's dedicated video decoder (~1–3% 3D load).</li>
-              <li>Use <strong>Throttled Canvas</strong> if a 4K/60 FPS video still uses too much GPU — it applies your FPS Cap and Resolution Scale directly to videos.</li>
-              <li>Keeping <strong>Direct Hardware Overlay</strong> active preserves zero-copy video decoding on Windows 11.</li>
-              <li>Enable <strong>Pause on Maximized Windows</strong> in Game Mode to drop GPU usage to ~0% whenever apps cover your desktop.</li>
-              <li>Turn <strong>Hardware Acceleration OFF</strong> (restart required) to shift video decoding to CPU if you need 100% of your GPU for gaming or AI.</li>
+              <li data-i18n-html="perf.tip1"><strong>Hardware Acceleration ON + Direct Hardware Overlay</strong> uses your GPU's dedicated video decoder (~1–3% 3D load).</li>
+              <li data-i18n-html="perf.tip2">Use <strong>Throttled Canvas</strong> if a 4K/60 FPS video still uses too much GPU — it applies your FPS Cap and Resolution Scale directly to videos.</li>
+              <li data-i18n-html="perf.tip3">Keeping <strong>Direct Hardware Overlay</strong> active preserves zero-copy video decoding on Windows 11.</li>
+              <li data-i18n-html="perf.tip4">Enable <strong>Pause on Maximized Windows</strong> in Game Mode to drop GPU usage to ~0% whenever apps cover your desktop.</li>
+              <li data-i18n-html="perf.tip5">Turn <strong>Hardware Acceleration OFF</strong> (restart required) to shift video decoding to CPU if you need 100% of your GPU for gaming or AI.</li>
             </ul>
           </div>
         </section>
 
         <!-- TAB 3: GAME MODE -->
-        <section id="tab-game-mode" class="tab-panel" role="tabpanel" aria-label="Game Mode" hidden>
+        <section id="tab-game-mode" class="tab-panel" role="tabpanel" aria-label="Game Mode" data-i18n-aria-label="nav.game_mode" hidden>
           <div class="card hero-toggle-card">
             <div>
-              <h2>Smart Game Mode</h2>
-              <p class="card-desc">Detect fullscreen games and demanding apps to free GPU &amp; CPU headroom automatically.</p>
+              <h2 data-i18n="gm.hero_title">Smart Game Mode</h2>
+              <p class="card-desc" data-i18n="gm.hero_desc">Detect fullscreen games and demanding apps to free GPU &amp; CPU headroom automatically.</p>
             </div>
-            <input type="checkbox" id="gm-enabled" class="switch switch-lg" checked aria-label="Enable Game Mode" />
+            <input type="checkbox" id="gm-enabled" class="switch switch-lg" checked aria-label="Enable Game Mode" data-i18n-aria-label="aria.gm_enable" />
           </div>
 
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>Multi-Monitor Policy</h2>
-                <p class="card-desc">Choose what happens to your other screens when a game runs fullscreen.</p>
+                <h2 data-i18n="gm.policy_title">Multi-Monitor Policy</h2>
+                <p class="card-desc" data-i18n="gm.policy_desc">Choose what happens to your other screens when a game runs fullscreen.</p>
               </div>
             </div>
             <div class="policy-grid" id="gm-policy-grid">
               <button type="button" class="policy-card active" data-policy="per_monitor">
                 <div class="policy-head">
-                  <span class="policy-title">Per-Monitor</span>
-                  <span class="badge badge-success">Recommended</span>
+                  <span class="policy-title" data-i18n="gm.policy_per_mon">Per-Monitor</span>
+                  <span class="badge badge-success" data-i18n="gm.badge_recommended">Recommended</span>
                 </div>
-                <p class="policy-desc">Pause only the monitor running the fullscreen game. <strong>Keep your other monitors playing smoothly!</strong></p>
+                <p class="policy-desc" data-i18n-html="gm.policy_per_mon_desc">Pause only the monitor running the fullscreen game. <strong>Keep your other monitors playing smoothly!</strong></p>
               </button>
               <button type="button" class="policy-card" data-policy="pause_all">
                 <div class="policy-head">
-                  <span class="policy-title">Pause All Monitors</span>
-                  <span class="badge badge-subtle">Max FPS</span>
+                  <span class="policy-title" data-i18n="gm.policy_pause_all">Pause All Monitors</span>
+                  <span class="badge badge-subtle" data-i18n="gm.badge_max_fps">Max FPS</span>
                 </div>
-                <p class="policy-desc">Suspend every wallpaper across all displays for maximum competitive performance.</p>
+                <p class="policy-desc" data-i18n="gm.policy_pause_all_desc">Suspend every wallpaper across all displays for maximum competitive performance.</p>
               </button>
               <button type="button" class="policy-card" data-policy="always_run">
                 <div class="policy-head">
-                  <span class="policy-title">Always Run</span>
-                  <span class="badge badge-subtle">Never Pause</span>
+                  <span class="policy-title" data-i18n="gm.policy_always_run">Always Run</span>
+                  <span class="badge badge-subtle" data-i18n="gm.badge_never_pause">Never Pause</span>
                 </div>
-                <p class="policy-desc">Keep all wallpapers animating continuously even during fullscreen games and videos.</p>
+                <p class="policy-desc" data-i18n="gm.policy_always_run_desc">Keep all wallpapers animating continuously even during fullscreen games and videos.</p>
               </button>
             </div>
           </div>
 
           <div class="two-col">
             <div class="card">
-              <h2>Action &amp; Timing</h2>
+              <h2 data-i18n="gm.action_title">Action &amp; Timing</h2>
               <div class="field">
-                <label for="gm-action">When Game/App Detected</label>
+                <label for="gm-action" data-i18n="gm.action_label">When Game/App Detected</label>
                 <select id="gm-action" class="select">
-                  <option value="pause">Pause (Instant freeze, fastest resume)</option>
-                  <option value="hibernate">Hibernate (Lowest memory &amp; GPU)</option>
-                  <option value="mute">Mute Audio Only (Keep animating)</option>
-                  <option value="reduce_fps">Reduce FPS Target</option>
+                  <option value="pause" data-i18n="gm.act_pause">Pause (Instant freeze, fastest resume)</option>
+                  <option value="hibernate" data-i18n="gm.act_hibernate">Hibernate (Lowest memory &amp; GPU)</option>
+                  <option value="mute" data-i18n="gm.act_mute">Mute Audio Only (Keep animating)</option>
+                  <option value="reduce_fps" data-i18n="gm.act_reduce">Reduce FPS Target</option>
                 </select>
               </div>
               <div class="field" id="gm-reduced-fps-field">
-                <label for="gm-reduced-fps">Reduced FPS Target <span class="val-pill" id="gm-reduced-fps-val">10 FPS</span></label>
+                <label for="gm-reduced-fps"><span data-i18n="gm.reduced_fps">Reduced FPS Target</span> <span class="val-pill" id="gm-reduced-fps-val">10 FPS</span></label>
                 <input type="range" id="gm-reduced-fps" class="slider" min="1" max="60" step="1" value="10" />
               </div>
               <div class="field">
-                <label for="gm-poll">Detection Poll Interval <span class="val-pill" id="gm-poll-val">350 ms</span></label>
+                <label for="gm-poll"><span data-i18n="gm.poll">Detection Poll Interval</span> <span class="val-pill" id="gm-poll-val">350 ms</span></label>
                 <input type="range" id="gm-poll" class="slider" min="150" max="2000" step="50" value="350" />
               </div>
               <div class="field">
-                <label for="gm-resume-delay">Resume Delay <span class="val-pill" id="gm-resume-delay-val">500 ms</span></label>
+                <label for="gm-resume-delay"><span data-i18n="gm.resume_delay">Resume Delay</span> <span class="val-pill" id="gm-resume-delay-val">500 ms</span></label>
                 <input type="range" id="gm-resume-delay" class="slider" min="0" max="5000" step="100" value="500" />
               </div>
             </div>
 
             <div class="card">
-              <h2>Detection Triggers</h2>
+              <h2 data-i18n="gm.triggers_title">Detection Triggers</h2>
               <div class="toggle-list">
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Exclusive Fullscreen</span>
-                    <span class="toggle-sub">Detect DirectX/Vulkan fullscreen games.</span>
+                    <span class="toggle-title" data-i18n="gm.trig_fs">Exclusive Fullscreen</span>
+                    <span class="toggle-sub" data-i18n="gm.trig_fs_sub">Detect DirectX/Vulkan fullscreen games.</span>
                   </div>
                   <input type="checkbox" id="gm-detect-fs" class="switch" checked />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Borderless Windowed</span>
-                    <span class="toggle-sub">Detect borderless windows covering a full monitor.</span>
+                    <span class="toggle-title" data-i18n="gm.trig_borderless">Borderless Windowed</span>
+                    <span class="toggle-sub" data-i18n="gm.trig_borderless_sub">Detect borderless windows covering a full monitor.</span>
                   </div>
                   <input type="checkbox" id="gm-detect-borderless" class="switch" checked />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Detect Any Monitor</span>
-                    <span class="toggle-sub">Monitor secondary displays as well as primary.</span>
+                    <span class="toggle-title" data-i18n="gm.trig_any">Detect Any Monitor</span>
+                    <span class="toggle-sub" data-i18n="gm.trig_any_sub">Monitor secondary displays as well as primary.</span>
                   </div>
                   <input type="checkbox" id="gm-detect-any" class="switch" checked />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Pause on Maximized Window</span>
-                    <span class="toggle-sub">Pause when an app like Chrome or VS Code is maximized.</span>
+                    <span class="toggle-title" data-i18n="gm.trig_max">Pause on Maximized Window</span>
+                    <span class="toggle-sub" data-i18n="gm.trig_max_sub">Pause when an app like Chrome or VS Code is maximized.</span>
                   </div>
                   <input type="checkbox" id="gm-pause-max" class="switch" />
                 </label>
@@ -657,37 +657,37 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>Per-App Rules</h2>
-                <p class="card-desc">Override Game Mode behavior for specific processes (e.g., always ignore OBS or always hibernate Blender).</p>
+                <h2 data-i18n="gm.rules_title">Per-App Rules</h2>
+                <p class="card-desc" data-i18n="gm.rules_desc">Override Game Mode behavior for specific processes (e.g., always ignore OBS or always hibernate Blender).</p>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-procs">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6L16.5 7"/>
                   <path d="M16.5 3.2V7h-3.8"/>
                 </svg>
-                Refresh Processes
+                <span data-i18n="gm.refresh_procs">Refresh Processes</span>
               </button>
             </div>
             <form id="form-add-rule" class="rule-add-bar" autocomplete="off">
-              <select id="rule-proc-select" class="select" aria-label="Running processes">
+              <select id="rule-proc-select" class="select" aria-label="Running processes" data-i18n-aria-label="aria.running_procs">
                 <option value="">Pick running process…</option>
               </select>
-              <input type="text" id="rule-proc-input" class="input" placeholder="Or type e.g. game.exe" aria-label="Custom process name" />
-              <select id="rule-action-select" class="select select-compact" aria-label="Rule action">
-                <option value="pause">Pause</option>
-                <option value="hibernate">Hibernate</option>
-                <option value="mute">Mute</option>
-                <option value="ignore">Ignore</option>
+              <input type="text" id="rule-proc-input" class="input" placeholder="Or type e.g. game.exe" data-i18n-placeholder="gm.proc_input_ph" aria-label="Custom process name" data-i18n-aria-label="aria.custom_proc" />
+              <select id="rule-action-select" class="select select-compact" aria-label="Rule action" data-i18n-aria-label="aria.rule_action">
+                <option value="pause" data-i18n="rule.pause">Pause</option>
+                <option value="hibernate" data-i18n="rule.hibernate">Hibernate</option>
+                <option value="mute" data-i18n="rule.mute">Mute</option>
+                <option value="ignore" data-i18n="rule.ignore">Ignore</option>
               </select>
-              <button type="submit" class="btn btn-primary">Add Rule</button>
+              <button type="submit" class="btn btn-primary" data-i18n="gm.add_rule">Add Rule</button>
             </form>
             <div class="table-wrap">
               <table class="rules-table">
                 <thead>
                   <tr>
-                    <th>Process Name</th>
-                    <th>Behavior</th>
-                    <th class="col-actions">Actions</th>
+                    <th data-i18n="gm.th_proc">Process Name</th>
+                    <th data-i18n="gm.th_behavior">Behavior</th>
+                    <th class="col-actions" data-i18n="gm.th_actions">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="rules-tbody">
@@ -699,43 +699,50 @@
         </section>
 
         <!-- TAB 4: GENERAL -->
-        <section id="tab-general" class="tab-panel" role="tabpanel" aria-label="General" hidden>
+        <section id="tab-general" class="tab-panel" role="tabpanel" aria-label="General" data-i18n-aria-label="nav.general" hidden>
           <div class="two-col">
             <div class="card">
-              <h2>Startup &amp; System Tray</h2>
+              <h2 data-i18n="gen.startup_title">Startup &amp; System Tray</h2>
+              <div class="field" style="margin-bottom: 14px;">
+                <label for="gen-language" data-i18n="gen.language">Language</label>
+                <select id="gen-language" class="select">
+                  <option value="en">English</option>
+                  <option value="tr">Türkçe</option>
+                </select>
+              </div>
               <div class="toggle-list">
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Run All the Time (Keep Alive in Tray)</span>
-                    <span class="toggle-sub">Keep wallpapers active continuously in the background.</span>
+                    <span class="toggle-title" data-i18n="gen.always_run">Run All the Time (Keep Alive in Tray)</span>
+                    <span class="toggle-sub" data-i18n="gen.always_run_sub">Keep wallpapers active continuously in the background.</span>
                   </div>
                   <input type="checkbox" id="gen-always-run" class="switch" />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Start with Windows</span>
-                    <span class="toggle-sub">Launch Wallpaperio automatically when you sign in.</span>
+                    <span class="toggle-title" data-i18n="gen.start_win">Start with Windows</span>
+                    <span class="toggle-sub" data-i18n="gen.start_win_sub">Launch Wallpaperio automatically when you sign in.</span>
                   </div>
                   <input type="checkbox" id="gen-start-win" class="switch" />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Start Minimized to Tray</span>
-                    <span class="toggle-sub">Open silently in the notification area on startup.</span>
+                    <span class="toggle-title" data-i18n="gen.start_min">Start Minimized to Tray</span>
+                    <span class="toggle-sub" data-i18n="gen.start_min_sub">Open silently in the notification area on startup.</span>
                   </div>
                   <input type="checkbox" id="gen-start-min" class="switch" />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Minimize to Tray on Close</span>
-                    <span class="toggle-sub">Closing this window keeps your wallpapers running.</span>
+                    <span class="toggle-title" data-i18n="gen.min_close">Minimize to Tray on Close</span>
+                    <span class="toggle-sub" data-i18n="gen.min_close_sub">Closing this window keeps your wallpapers running.</span>
                   </div>
                   <input type="checkbox" id="gen-min-close" class="switch" checked />
                 </label>
                 <label class="toggle-row">
                   <div>
-                    <span class="toggle-title">Delete downloaded file when removing from Library</span>
-                    <span class="toggle-sub">Free disk space automatically when deleting imported YouTube wallpapers.</span>
+                    <span class="toggle-title" data-i18n="gen.delete_dl">Delete downloaded file when removing from Library</span>
+                    <span class="toggle-sub" data-i18n="gen.delete_dl_sub">Free disk space automatically when deleting imported YouTube wallpapers.</span>
                   </div>
                   <input type="checkbox" id="gen-delete-dl" class="switch" checked />
                 </label>
@@ -743,38 +750,38 @@
             </div>
 
             <div class="card">
-              <h2>System Diagnostics</h2>
+              <h2 data-i18n="gen.diag_title">System Diagnostics</h2>
               <div class="diag-grid">
                 <div class="info-tile">
-                  <span class="info-label">Desktop Mode</span>
+                  <span class="info-label" data-i18n="gen.diag_desktop">Desktop Mode</span>
                   <span class="info-value mono" id="diag-desktop-mode">—</span>
                 </div>
                 <div class="info-tile">
-                  <span class="info-label">Local Media Server</span>
+                  <span class="info-label" data-i18n="gen.diag_server">Local Media Server</span>
                   <span class="info-value mono" id="diag-server-port">—</span>
                 </div>
                 <div class="info-tile">
-                  <span class="info-label">Power Status</span>
+                  <span class="info-label" data-i18n="gen.diag_power">Power Status</span>
                   <span class="info-value" id="diag-power">—</span>
                 </div>
                 <div class="info-tile">
-                  <span class="info-label">Session Status</span>
+                  <span class="info-label" data-i18n="gen.diag_session">Session Status</span>
                   <span class="info-value" id="diag-session">—</span>
                 </div>
                 <div class="info-tile" style="grid-column: 1 / -1;">
-                  <span class="info-label">Crash Logs</span>
+                  <span class="info-label" data-i18n="gen.diag_crash">Crash Logs</span>
                   <span class="info-value mono truncate" id="diag-crash-logs">None</span>
                 </div>
               </div>
               <div class="diag-error" id="diag-last-error" hidden>
-                <strong>Last Error:</strong> <span id="diag-last-error-text"></span>
+                <strong data-i18n="gen.last_error">Last Error:</strong> <span id="diag-last-error-text"></span>
               </div>
               <div class="divider" style="margin: 16px 0;"></div>
               <div class="btn-row wrap">
-                <button type="button" class="btn btn-secondary" id="btn-gen-reattach">Re-attach Wallpapers</button>
-                <button type="button" class="btn btn-secondary" id="btn-gen-appdata">Open AppData Folder</button>
-                <button type="button" class="btn btn-secondary" id="btn-gen-crash-logs">Open Crash Logs</button>
-                <button type="button" class="btn btn-danger" id="btn-gen-exit">Exit Wallpaperio Completely</button>
+                <button type="button" class="btn btn-secondary" id="btn-gen-reattach" data-i18n="gen.btn_reattach">Re-attach Wallpapers</button>
+                <button type="button" class="btn btn-secondary" id="btn-gen-appdata" data-i18n="gen.btn_appdata">Open AppData Folder</button>
+                <button type="button" class="btn btn-secondary" id="btn-gen-crash-logs" data-i18n="gen.btn_crash">Open Crash Logs</button>
+                <button type="button" class="btn btn-danger" id="btn-gen-exit" data-i18n="gen.btn_exit">Exit Wallpaperio Completely</button>
               </div>
             </div>
           </div>
@@ -783,15 +790,15 @@
             <div class="card-header update-card-head">
               <div>
                 <div class="feedback-title-row">
-                  <h2>Updates &amp; GitHub</h2>
-                  <span class="val-pill" id="upd-current-version">v0.2.0</span>
+                  <h2 data-i18n="upd.title">Updates &amp; GitHub</h2>
+                  <span class="val-pill" id="upd-current-version">v0.2.1</span>
                 </div>
                 <p class="card-desc" id="upd-status-text">Check GitHub Releases for newer versions.</p>
               </div>
               <div class="btn-row wrap">
                 <button type="button" class="btn btn-primary" id="btn-install-update" hidden>Download &amp; Install Update</button>
                 <button type="button" class="btn btn-accent" id="btn-check-updates">Check for Updates</button>
-                <button type="button" class="btn btn-secondary" id="btn-open-github">View on GitHub</button>
+                <button type="button" class="btn btn-secondary" id="btn-open-github" data-i18n="upd.view_github">View on GitHub</button>
               </div>
             </div>
             <pre class="update-notes-box" id="upd-notes" hidden></pre>
@@ -801,12 +808,12 @@
             <div class="card-header">
               <div>
                 <div class="feedback-title-row">
-                  <h2>Feedback</h2>
-                  <span class="badge badge-accent">GitHub &amp; Email</span>
+                  <h2 data-i18n="fb.card_title">Feedback</h2>
+                  <span class="badge badge-accent" data-i18n="fb.card_badge">GitHub &amp; Email</span>
                 </div>
-                <p class="card-desc">Report bugs, request features, or share performance notes via GitHub Issues or direct email.</p>
+                <p class="card-desc" data-i18n="fb.card_desc">Report bugs, request features, or share performance notes via GitHub Issues or direct email.</p>
               </div>
-              <button type="button" class="btn btn-secondary" id="btn-gen-feedback">Send Feedback</button>
+              <button type="button" class="btn btn-secondary" id="btn-gen-feedback" data-i18n="nav.feedback">Send Feedback</button>
             </div>
           </div>
         </section>
@@ -817,83 +824,83 @@
   <!-- Feedback Dialog -->
   <dialog id="feedback-dialog" class="glass-dialog feedback-dialog">
     <div class="feedback-dialog-head">
-      <h3>Send Feedback</h3>
+      <h3 data-i18n="nav.feedback">Send Feedback</h3>
       <span class="badge badge-accent" id="fb-mode-badge">GitHub Issues</span>
     </div>
     <div class="fb-mode-bar">
-      <div class="segmented" role="group" aria-label="Feedback method" id="fb-mode-group">
-        <button type="button" class="seg-btn active" data-mode="github">GitHub Issue</button>
-        <button type="button" class="seg-btn" data-mode="email">Direct Email</button>
+      <div class="segmented" role="group" aria-label="Feedback method" data-i18n-aria-label="aria.fb_method" id="fb-mode-group">
+        <button type="button" class="seg-btn active" data-mode="github" data-i18n="fb.mode_github">GitHub Issue</button>
+        <button type="button" class="seg-btn" data-mode="email" data-i18n="fb.mode_email">Direct Email</button>
       </div>
     </div>
     <div class="field">
-      <label>Category</label>
-      <div class="pill-group" id="fb-category-group" role="group" aria-label="Feedback category">
-        <button type="button" class="pill-btn active" data-category="Bug">Bug</button>
-        <button type="button" class="pill-btn" data-category="Feature">Feature</button>
-        <button type="button" class="pill-btn" data-category="Performance">Performance</button>
-        <button type="button" class="pill-btn" data-category="Other">Other</button>
+      <label data-i18n="fb.category">Category</label>
+      <div class="pill-group" id="fb-category-group" role="group" aria-label="Feedback category" data-i18n-aria-label="aria.fb_category">
+        <button type="button" class="pill-btn active" data-category="Bug" data-i18n="fb.cat_bug">Bug</button>
+        <button type="button" class="pill-btn" data-category="Feature" data-i18n="fb.cat_feature">Feature</button>
+        <button type="button" class="pill-btn" data-category="Performance" data-i18n="fb.cat_perf">Performance</button>
+        <button type="button" class="pill-btn" data-category="Other" data-i18n="fb.cat_other">Other</button>
       </div>
     </div>
     <div id="fb-github-fields">
       <div class="field">
-        <label for="fb-title">Title</label>
-        <input type="text" id="fb-title" class="input" placeholder="Short summary (e.g. Second monitor video stutters)" />
+        <label for="fb-title" data-i18n="fb.title_label">Title</label>
+        <input type="text" id="fb-title" class="input" placeholder="Short summary (e.g. Second monitor video stutters)" data-i18n-placeholder="fb.title_ph" />
       </div>
     </div>
     <div id="fb-email-fields" hidden>
       <div class="field">
-        <label for="fb-email">Your Email <span class="hint-inline">(optional for reply)</span></label>
-        <input type="email" id="fb-email" class="input" placeholder="you@example.com" />
+        <label for="fb-email"><span data-i18n="fb.email_label">Your Email</span> <span class="hint-inline" data-i18n="fb.email_opt">(optional for reply)</span></label>
+        <input type="email" id="fb-email" class="input" placeholder="you@example.com" data-i18n-placeholder="fb.email_ph" />
       </div>
       <div class="field">
-        <label>Attachment <span class="hint-inline">(optional)</span></label>
+        <label><span data-i18n="fb.attachment">Attachment</span> <span class="hint-inline" data-i18n="common.optional">(optional)</span></label>
         <div class="fb-attach-row">
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-fb-pick-file">Attach File</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-fb-pick-file" data-i18n="fb.attach_btn">Attach File</button>
           <span class="fb-attach-pill" id="fb-attachment-pill" hidden>
             <span class="truncate" id="fb-attachment-name"></span>
-            <button type="button" class="fb-attach-clear" id="btn-fb-clear-file" aria-label="Remove attachment" title="Remove attachment">&times;</button>
+            <button type="button" class="fb-attach-clear" id="btn-fb-clear-file" aria-label="Remove attachment" data-i18n-aria-label="aria.fb_rm_attach" title="Remove attachment" data-i18n-title="aria.fb_rm_attach">&times;</button>
           </span>
         </div>
       </div>
       <label class="check-row fb-diag-check" id="fb-attach-crash-wrap">
         <input type="checkbox" id="fb-attach-crash" class="checkbox" />
         <div>
-          <span class="toggle-title">Attach latest crash log file</span>
+          <span class="toggle-title" data-i18n="fb.attach_crash">Attach latest crash log file</span>
         </div>
       </label>
       <div class="fb-status-msg" id="fb-direct-status" role="status" aria-live="polite" hidden></div>
     </div>
     <div class="field">
-      <label for="fb-message">Message</label>
-      <textarea id="fb-message" class="textarea" rows="4" placeholder="Share a bug, idea, or anything that could feel smoother…"></textarea>
+      <label for="fb-message" data-i18n="fb.message">Message</label>
+      <textarea id="fb-message" class="textarea" rows="4" placeholder="Share a bug, idea, or anything that could feel smoother…" data-i18n-placeholder="fb.message_ph"></textarea>
     </div>
     <label class="check-row fb-diag-check">
       <input type="checkbox" id="fb-include-diag" class="checkbox" checked />
       <div>
-        <span class="toggle-title">Include system diagnostics (monitors, RAM, desktop mode)</span>
+        <span class="toggle-title" data-i18n="fb.include_diag">Include system diagnostics (monitors, RAM, desktop mode)</span>
       </div>
     </label>
     <label class="check-row fb-diag-check" id="fb-include-crash-wrap" hidden>
       <input type="checkbox" id="fb-include-crash" class="checkbox" />
       <div>
-        <span class="toggle-title">Include latest crash log snippet</span>
+        <span class="toggle-title" data-i18n="fb.include_crash">Include latest crash log snippet</span>
       </div>
     </label>
     <div class="dialog-actions">
-      <button type="button" class="btn btn-secondary" id="btn-fb-close">Close</button>
-      <button type="button" class="btn btn-secondary" id="btn-fb-copy">Copy Report</button>
+      <button type="button" class="btn btn-secondary" id="btn-fb-close" data-i18n="common.close">Close</button>
+      <button type="button" class="btn btn-secondary" id="btn-fb-copy" data-i18n="fb.copy_report">Copy Report</button>
       <button type="button" class="btn btn-primary" id="btn-fb-submit">Open GitHub Issue</button>
     </div>
   </dialog>
 
   <!-- Confirmation Dialog for Exit -->
   <dialog id="exit-dialog" class="glass-dialog">
-    <h3>Exit Wallpaperio?</h3>
-    <p>This will stop all moving wallpapers across your displays and restore your desktop.</p>
+    <h3 data-i18n="exit.title">Exit Wallpaperio?</h3>
+    <p data-i18n="exit.desc">This will stop all moving wallpapers across your displays and restore your desktop.</p>
     <div class="dialog-actions">
-      <button type="button" class="btn btn-secondary" id="btn-cancel-exit">Cancel</button>
-      <button type="button" class="btn btn-danger" id="btn-confirm-exit">Exit Completely</button>
+      <button type="button" class="btn btn-secondary" id="btn-cancel-exit" data-i18n="common.cancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="btn-confirm-exit" data-i18n="exit.confirm">Exit Completely</button>
     </div>
   </dialog>
 
