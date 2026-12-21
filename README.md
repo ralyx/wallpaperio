@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/ralyx/wallpaperio?include_prereleases&label=release)](https://github.com/ralyx/wallpaperio/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Wallpaperio** is a native, single-binary moving wallpaper engine for Windows 10 and 11 powered by a **Hybrid Direct3D 11 + Windows Media Foundation engine** with lazy **WebView2** fallback (**not** Electron).
+**Wallpaperio** is a native, single-binary live wallpaper engine for Windows 10 and 11 powered by a **Hybrid Direct3D 11 + Windows Media Foundation engine** with lazy **WebView2** fallback (**not** Electron).
 
 It ships as a **fully standalone static executable** (zero VC++ Redistributable required on clean Windows 10/11 PCs) with an **Opal "Calm Tech"** glassmorphic control panel, a custom **Horizon Frame** icon, and direct desktop rendering behind your icons on both **Windows 11 24H2/25H2+ Raised Desktop** (`WS_EX_LAYERED` child under `Progman`) and **Classic Windows 10 / 11 ≤23H2** (`WorkerW`).
 
