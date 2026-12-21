@@ -1,0 +1,22 @@
+# Rust / Cargo build outputs
+/target
+**/*.rs.bk
+*.pdb
+
+# Logs & crash reports
+*.log
+crash_logs/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+
+# Temporary & Windows resource/updater artifacts
+*.tmp
+app.res
+*.exe.new

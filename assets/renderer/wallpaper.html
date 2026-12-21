@@ -1,0 +1,1908 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wallpaperio Renderer</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #07090e;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #07090e;
+    }
+
+    .layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+    }
+
+    .layer[hidden] {
+      display: none !important;
+    }
+
+    #shader-canvas {
+      image-rendering: auto;
+      background: #07090e;
+    }
+
+    #media-video {
+      object-fit: cover;
+      background: #000;
+    }
+
+    #media-video.video-bg-decoder {
+      width: 1px;
+      height: 1px;
+      opacity: 0.001;
+      pointer-events: none;
+    }
+
+    #media-image {
+      object-fit: cover;
+      transform-origin: 50% 50%;
+      will-change: transform;
+    }
+
+    #media-image.ken-burns {
+      animation: wallpaperio-ken-burns 28s ease-in-out infinite alternate;
+      animation-play-state: running;
+    }
+
+    #media-image.ken-burns.is-paused {
+      animation-play-state: paused;
+    }
+
+    @keyframes wallpaperio-ken-burns {
+      0% {
+        transform: scale(1.0) translate3d(0%, 0%, 0);
+      }
+      50% {
+        transform: scale(1.08) translate3d(-1.8%, -1.2%, 0);
+      }
+      100% {
+        transform: scale(1.12) translate3d(1.5%, -0.8%, 0);
+      }
+    }
+
+    #freeze-canvas {
+      background: #000;
+    }
+
+    #media-frame {
+      background: #07090e;
+      transition: opacity 0.28s ease, filter 0.28s ease;
+    }
+
+    #media-frame.is-paused {
+      pointer-events: none;
+      opacity: 0.42;
+      filter: saturate(0.55) brightness(0.8);
+    }
+
+    #error-card {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      max-width: min(460px, 86vw);
+      padding: 20px 24px;
+      border-radius: 14px;
+      background: rgba(15, 19, 28, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: #f1f5f9;
+      text-align: center;
+      z-index: 20;
+    }
+
+    #error-card[hidden] {
+      display: none !important;
+    }
+
+    #error-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: #fca5a5;
+      margin-bottom: 6px;
+    }
+
+    #error-message {
+      font-size: 12.5px;
+      line-height: 1.48;
+      color: rgba(226, 232, 240, 0.86);
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="shader-canvas" class="layer"></canvas>
+    <video id="media-video" class="layer" autoplay loop playsinline preload="metadata" hidden></video>
+    <img id="media-image" class="layer" alt="" draggable="false" hidden />
+    <canvas id="freeze-canvas" class="layer" hidden></canvas>
+    <iframe id="media-frame" class="layer" allow="autoplay; fullscreen" referrerpolicy="no-referrer" hidden></iframe>
+    <div id="error-card" role="alert" hidden>
+      <div id="error-title">Wallpaper Media Error</div>
+      <div id="error-message">Unable to display this wallpaper source.</div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const params = new URLSearchParams(window.location.search);
+      const monitorId = params.get("monitor") || "primary";
+
+      const shaderCanvas = document.getElementById("shader-canvas");
+      const shaderCtx = shaderCanvas.getContext("2d", { alpha: false });
+      const mediaVideo = document.getElementById("media-video");
+      const mediaImage = document.getElementById("media-image");
+      const freezeCanvas = document.getElementById("freeze-canvas");
+      const freezeCtx = freezeCanvas.getContext("2d", { alpha: false });
+      const mediaFrame = document.getElementById("media-frame");
+      const errorCard = document.getElementById("error-card");
+      const errorMessage = document.getElementById("error-message");
+
+      // Offscreen 32x18 canvas for low-overhead vibrant color extraction.
+      const SAMPLE_W = 32;
+      const SAMPLE_H = 18;
+      const sampleCanvas = document.createElement("canvas");
+      sampleCanvas.width = SAMPLE_W;
+      sampleCanvas.height = SAMPLE_H;
+      const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+
+      const THEME_FALLBACKS = {
+        "aurora": { primary: [34, 211, 238], secondary: [129, 140, 248], luminance: 0.14 },
+        "liquid-plasma": { primary: [168, 85, 247], secondary: [20, 184, 166], luminance: 0.15 },
+        "cyber-grid": { primary: [236, 72, 153], secondary: [34, 211, 238], luminance: 0.12 },
+        "constellation": { primary: [59, 130, 246], secondary: [167, 139, 250], luminance: 0.08 },
+      };
+
+      const state = {
+        kind: "builtin",
+        builtinName: "aurora",
+        url: "",
+        fit: "cover",
+        speed: 1.0,
+        muted: true,
+        volume: 0,
+        kenBurns: true,
+        fpsCap: 30,
+        resolutionScale: 100,
+        videoPowerMode: "direct_overlay",
+        colorIntervalMs: 2500,
+        colorSamplingEnabled: true,
+        paused: false,
+        simTime: 0,
+        rafId: null,
+        lastLoopTime: 0,
+        lastRenderTime: 0,
+        nextFrameAt: 0,
+        colorTimerId: null,
+        initialSampleTimerId: null,
+        animatedFrozen: false,
+        loadGeneration: 0,
+        telemetryEnabled: false,
+        telemetryTimerId: null,
+        telemetryWarmupId: null,
+        telemetryFrames: 0,
+        lastTelemetryTs: 0,
+        lastVideoFrames: 0,
+        videoPresentedFrames: 0,
+        vfcHandle: null,
+      };
+
+      function sendToHost(payload) {
+        try {
+          if (
+            window.chrome &&
+            window.chrome.webview &&
+            typeof window.chrome.webview.postMessage === "function"
+          ) {
+            window.chrome.webview.postMessage(JSON.stringify(payload));
+          }
+        } catch (_err) {
+          // Ignore when previewed outside WebView2.
+        }
+      }
+
+      function normalizeBuiltinName(raw) {
+        let name = String(raw || "aurora").trim().toLowerCase();
+        if (name.startsWith("builtin://")) {
+          name = name.slice("builtin://".length);
+        }
+        if (name.startsWith("builtin-")) {
+          name = name.slice("builtin-".length);
+        }
+        name = name.split("?")[0].split("#")[0].replace(/\/+$/, "");
+        if (name === "liquid-plasma" || name === "cyber-grid" || name === "constellation" || name === "aurora") {
+          return name;
+        }
+        return "aurora";
+      }
+
+      function clamp(val, min, max) {
+        return val < min ? min : val > max ? max : val;
+      }
+
+      function showError(msg) {
+        errorMessage.textContent = String(msg || "Unable to load wallpaper media.");
+        errorCard.hidden = false;
+        sendToHost({
+          type: "media_error",
+          monitor_id: monitorId,
+          message: String(msg || "Unable to load wallpaper media."),
+        });
+      }
+
+      function clearError() {
+        errorCard.hidden = true;
+      }
+
+      function hideAllLayers() {
+        shaderCanvas.hidden = true;
+        mediaVideo.hidden = true;
+        mediaImage.hidden = true;
+        freezeCanvas.hidden = true;
+        mediaFrame.hidden = true;
+      }
+
+      function stopLoop() {
+        if (state.rafId !== null) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
+        state.lastLoopTime = 0;
+        state.lastRenderTime = 0;
+      }
+
+      function isThrottledVideoCanvas() {
+        return (
+          state.kind === "video" &&
+          (state.videoPowerMode === "throttled_canvas" || state.fpsCap > 0)
+        );
+      }
+
+      function releaseCanvas(canvas) {
+        if (canvas && (canvas.width !== 1 || canvas.height !== 1)) {
+          canvas.width = 1;
+          canvas.height = 1;
+        }
+      }
+
+      function computeCanvasSize(vw, vh) {
+        const scale = clamp(Number(state.resolutionScale) || 100, 50, 100);
+        // Cap internal backing width by scale with dpr=1 for low GPU fill-rate.
+        // DirectComposition/browser bilinear upscaling keeps gradients crisp & smooth.
+        const maxW = scale <= 55 ? 720 : scale <= 80 ? 1080 : 1440;
+        const rawW = Math.max(160, Math.floor(vw * (scale / 100)));
+        const rawH = Math.max(90, Math.floor(vh * (scale / 100)));
+        if (rawW > maxW) {
+          const factor = maxW / rawW;
+          return {
+            w: maxW,
+            h: Math.max(90, Math.floor(rawH * factor)),
+          };
+        }
+        return { w: rawW, h: rawH };
+      }
+
+      function resizeCanvases() {
+        const vw = Math.max(1, window.innerWidth || 1280);
+        const vh = Math.max(1, window.innerHeight || 720);
+        const { w, h } = computeCanvasSize(vw, vh);
+
+        if (shaderCanvas.width !== w || shaderCanvas.height !== h) {
+          shaderCanvas.width = w;
+          shaderCanvas.height = h;
+        }
+
+        if (state.kind === "builtin") {
+          renderShader(state.simTime);
+        } else if (isThrottledVideoCanvas()) {
+          drawVideoToCanvas();
+        } else if (state.kind === "animated_image" && state.animatedFrozen) {
+          drawImageToFreezeCanvas();
+        }
+      }
+
+      // Deterministic PRNG so starfields/particles stay stable across resizes.
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return () => {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // --- Shader Data ---
+      const auroraStars = (() => {
+        const rand = mulberry32(42071);
+        const arr = [];
+        for (let i = 0; i < 120; i++) {
+          arr.push({
+            x: rand(),
+            y: rand() * 0.78,
+            r: 0.4 + rand() * 1.45,
+            speed: 0.5 + rand() * 1.9,
+            phase: rand() * Math.PI * 2,
+            tint: rand(),
+          });
+        }
+        return arr;
+      })();
+
+      const auroraRidge = (() => {
+        const rand = mulberry32(9911);
+        const pts = [];
+        const segs = 28;
+        for (let i = 0; i <= segs; i++) {
+          const u = i / segs;
+          const ridge =
+            0.84 +
+            Math.sin(u * Math.PI * 2.2) * 0.032 +
+            Math.sin(u * Math.PI * 6.5 + 1.1) * 0.018 +
+            (rand() - 0.5) * 0.022;
+          pts.push({ x: u, y: ridge });
+        }
+        return pts;
+      })();
+
+      const plasmaBlobs = [
+        { ax: 0.24, ay: 0.30, rx: 0.28, ry: 0.24, sx: 0.22, sy: 0.17, px: 0.0, py: 1.2, rad: 0.58, rgb: [124, 58, 237] },
+        { ax: 0.72, ay: 0.36, rx: 0.26, ry: 0.22, sx: -0.19, sy: 0.23, px: 2.1, py: 0.4, rad: 0.56, rgb: [14, 165, 233] },
+        { ax: 0.52, ay: 0.68, rx: 0.30, ry: 0.20, sx: 0.15, sy: -0.21, px: 4.0, py: 2.7, rad: 0.54, rgb: [20, 184, 166] },
+        { ax: 0.34, ay: 0.66, rx: 0.24, ry: 0.26, sx: -0.24, sy: -0.14, px: 1.4, py: 3.5, rad: 0.46, rgb: [217, 70, 239] },
+        { ax: 0.76, ay: 0.72, rx: 0.22, ry: 0.20, sx: 0.21, sy: -0.18, px: 5.1, py: 1.1, rad: 0.48, rgb: [56, 189, 248] },
+        { ax: 0.48, ay: 0.24, rx: 0.26, ry: 0.18, sx: 0.13, sy: 0.25, px: 3.0, py: 4.8, rad: 0.42, rgb: [99, 102, 241] },
+        { ax: 0.60, ay: 0.50, rx: 0.20, ry: 0.20, sx: -0.27, sy: 0.15, px: 0.7, py: 2.2, rad: 0.36, rgb: [45, 212, 191] },
+      ];
+
+      const cyberStars = (() => {
+        const rand = mulberry32(8421);
+        const arr = [];
+        for (let i = 0; i < 90; i++) {
+          arr.push({
+            x: rand(),
+            y: rand() * 0.48,
+            r: 0.5 + rand() * 1.2,
+            phase: rand() * Math.PI * 2,
+            speed: 0.6 + rand() * 1.6,
+          });
+        }
+        return arr;
+      })();
+
+      const constellationNodes = (() => {
+        const rand = mulberry32(13379);
+        const arr = [];
+        for (let i = 0; i < 110; i++) {
+          const depth = 0.35 + rand() * 0.65;
+          const angle = rand() * Math.PI * 2;
+          const spd = (0.008 + rand() * 0.014) * depth;
+          arr.push({
+            x: rand(),
+            y: rand(),
+            vx: Math.cos(angle) * spd,
+            vy: Math.sin(angle) * spd,
+            r: (0.9 + rand() * 1.9) * depth,
+            depth,
+            phase: rand() * Math.PI * 2,
+            hueChoice: rand(),
+          });
+        }
+        return arr;
+      })();
+
+      let lastConstellationSim = 0;
+      const shootingStars = [];
+      let nextMeteorAt = 2.8;
+
+      // Lazily render radial gradient sprites only while Liquid Plasma is active
+      // so idle/video wallpapers never hold 7 extra offscreen canvases in RAM.
+      let plasmaSprites = null;
+
+      function ensurePlasmaSprites() {
+        if (plasmaSprites) return plasmaSprites;
+        plasmaSprites = plasmaBlobs.map((b) => {
+          const size = 128;
+          const c = document.createElement("canvas");
+          c.width = size;
+          c.height = size;
+          const gctx = c.getContext("2d");
+          const half = size * 0.5;
+          const grad = gctx.createRadialGradient(half, half, size * 0.025, half, half, half);
+          grad.addColorStop(0.0, `rgba(${b.rgb[0]}, ${b.rgb[1]}, ${b.rgb[2]}, 0.72)`);
+          grad.addColorStop(0.38, `rgba(${b.rgb[0]}, ${b.rgb[1]}, ${b.rgb[2]}, 0.38)`);
+          grad.addColorStop(0.75, `rgba(${b.rgb[0]}, ${b.rgb[1]}, ${b.rgb[2]}, 0.10)`);
+          grad.addColorStop(1.0, `rgba(${b.rgb[0]}, ${b.rgb[1]}, ${b.rgb[2]}, 0)`);
+          gctx.fillStyle = grad;
+          gctx.fillRect(0, 0, size, size);
+          return c;
+        });
+        return plasmaSprites;
+      }
+
+      // --- Shader 1: Aurora Borealis (Optimized: 4 curtain polygons, 4 gradients/frame) ---
+      function renderAurora(ctx, w, h, t) {
+        const sky = ctx.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0.0, "#03050e");
+        sky.addColorStop(0.32, "#070c22");
+        sky.addColorStop(0.68, "#0b1933");
+        sky.addColorStop(1.0, "#051120");
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, h);
+
+        const polarGlow = ctx.createRadialGradient(w * 0.5, h * 0.42, w * 0.04, w * 0.5, h * 0.42, w * 0.68);
+        polarGlow.addColorStop(0, "rgba(20, 184, 166, 0.14)");
+        polarGlow.addColorStop(0.48, "rgba(56, 189, 248, 0.08)");
+        polarGlow.addColorStop(1, "rgba(3, 5, 14, 0)");
+        ctx.fillStyle = polarGlow;
+        ctx.fillRect(0, 0, w, h);
+
+        for (let i = 0; i < auroraStars.length; i++) {
+          const s = auroraStars[i];
+          const sx = ((s.x + t * 0.0018 * s.speed) % 1) * w;
+          const sy = s.y * h;
+          const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+          const rad = Math.max(0.6, s.r * (w / 1280));
+          ctx.fillStyle =
+            s.tint > 0.72
+              ? `rgba(165, 243, 252, ${twinkle * 0.85})`
+              : s.tint > 0.42
+              ? `rgba(224, 231, 255, ${twinkle * 0.8})`
+              : `rgba(196, 181, 253, ${twinkle * 0.7})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+
+        const ribbons = [
+          {
+            baseY: 0.34, amp: 0.075, height: 0.34, freq: 2.3, speed: 0.36, phase: 0.0, alpha: 0.86,
+            c0: "rgba(16, 185, 129, 0)", c1: "rgba(45, 212, 191, 0.52)", c2: "rgba(34, 211, 238, 0.24)", c3: "rgba(129, 140, 248, 0)",
+          },
+          {
+            baseY: 0.28, amp: 0.09, height: 0.38, freq: 1.85, speed: -0.26, phase: 1.9, alpha: 0.78,
+            c0: "rgba(56, 189, 248, 0)", c1: "rgba(56, 189, 248, 0.38)", c2: "rgba(168, 85, 247, 0.28)", c3: "rgba(192, 132, 252, 0)",
+          },
+          {
+            baseY: 0.41, amp: 0.06, height: 0.28, freq: 3.1, speed: 0.48, phase: 3.7, alpha: 0.82,
+            c0: "rgba(16, 185, 129, 0)", c1: "rgba(52, 211, 153, 0.46)", c2: "rgba(6, 182, 212, 0.20)", c3: "rgba(59, 130, 246, 0)",
+          },
+          {
+            baseY: 0.22, amp: 0.05, height: 0.29, freq: 2.6, speed: 0.21, phase: 5.1, alpha: 0.72,
+            c0: "rgba(139, 92, 246, 0)", c1: "rgba(139, 92, 246, 0.26)", c2: "rgba(34, 211, 238, 0.16)", c3: "rgba(15, 23, 42, 0)",
+          },
+        ];
+
+        const segs = 24;
+        for (let r = 0; r < ribbons.length; r++) {
+          const rb = ribbons[r];
+          let minTop = h;
+          let maxBot = 0;
+          const tops = new Array(segs + 1);
+          const bots = new Array(segs + 1);
+
+          for (let i = 0; i <= segs; i++) {
+            const u = i / segs;
+            const wave1 = Math.sin(u * Math.PI * rb.freq + t * rb.speed + rb.phase);
+            const wave2 = Math.cos(u * Math.PI * (rb.freq * 1.9) - t * (rb.speed * 0.72) + rb.phase * 1.3);
+            const wave3 = Math.sin(u * Math.PI * 4.4 + t * 0.5 + r);
+            const botY = (rb.baseY + wave1 * rb.amp + wave2 * rb.amp * 0.35 + 0.18) * h;
+            const curtainH = rb.height * (0.72 + 0.34 * (0.5 + 0.5 * wave3)) * h;
+            const topY = botY - curtainH;
+            bots[i] = botY;
+            tops[i] = topY;
+            if (topY < minTop) minTop = topY;
+            if (botY > maxBot) maxBot = botY;
+          }
+
+          ctx.beginPath();
+          ctx.moveTo(0, bots[0]);
+          for (let i = 1; i <= segs; i++) {
+            ctx.lineTo((i / segs) * w, bots[i]);
+          }
+          for (let i = segs; i >= 0; i--) {
+            ctx.lineTo((i / segs) * w, tops[i]);
+          }
+          ctx.closePath();
+
+          const grad = ctx.createLinearGradient(0, minTop, 0, maxBot);
+          grad.addColorStop(0.0, rb.c3);
+          grad.addColorStop(0.45, rb.c2);
+          grad.addColorStop(0.84, rb.c1);
+          grad.addColorStop(1.0, rb.c0);
+          ctx.globalAlpha = rb.alpha;
+          ctx.fillStyle = grad;
+          ctx.fill();
+        }
+        ctx.restore();
+
+        const mist = ctx.createLinearGradient(0, h * 0.68, 0, h);
+        mist.addColorStop(0, "rgba(15, 23, 42, 0)");
+        mist.addColorStop(0.55, "rgba(20, 184, 166, 0.08)");
+        mist.addColorStop(1, "rgba(2, 6, 17, 0.75)");
+        ctx.fillStyle = mist;
+        ctx.fillRect(0, h * 0.68, w, h * 0.32);
+
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        for (let i = 0; i < auroraRidge.length; i++) {
+          ctx.lineTo(auroraRidge[i].x * w, auroraRidge[i].y * h);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        const ridgeGrad = ctx.createLinearGradient(0, h * 0.78, 0, h);
+        ridgeGrad.addColorStop(0, "#050a18");
+        ridgeGrad.addColorStop(1, "#02040a");
+        ctx.fillStyle = ridgeGrad;
+        ctx.fill();
+      }
+
+      // --- Shader 2: Liquid Plasma (Optimized: pre-baked sprite blits) ---
+      function renderLiquidPlasma(ctx, w, h, t) {
+        const bg = ctx.createLinearGradient(0, 0, w, h);
+        bg.addColorStop(0, "#06081a");
+        bg.addColorStop(0.5, "#0d0924");
+        bg.addColorStop(1, "#041421");
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        const minDim = Math.min(w, h);
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+
+        const sprites = ensurePlasmaSprites();
+        for (let i = 0; i < plasmaBlobs.length; i++) {
+          const b = plasmaBlobs[i];
+          const cx = (b.ax + Math.sin(t * b.sx + b.px) * b.rx) * w;
+          const cy = (b.ay + Math.cos(t * b.sy + b.py) * b.ry) * h;
+          const pulse = 1 + 0.1 * Math.sin(t * 0.65 + i * 1.4);
+          const radius = b.rad * minDim * pulse;
+          ctx.drawImage(sprites[i], cx - radius, cy - radius, radius * 2, radius * 2);
+        }
+
+        // Flowing iridescent silk ribbons overlay.
+        ctx.globalCompositeOperation = "lighter";
+        for (let k = 0; k < 3; k++) {
+          const bandY = h * (0.28 + k * 0.22);
+          ctx.beginPath();
+          for (let i = 0; i <= 40; i++) {
+            const u = i / 40;
+            const px = u * w;
+            const py =
+              bandY +
+              Math.sin(u * Math.PI * 2.5 + t * (0.4 + k * 0.14) + k * 2) * h * 0.09 +
+              Math.cos(u * Math.PI * 4.0 - t * 0.25 + k) * h * 0.04;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          const lineGrad = ctx.createLinearGradient(0, 0, w, 0);
+          if (k === 0) {
+            lineGrad.addColorStop(0, "rgba(34, 211, 238, 0)");
+            lineGrad.addColorStop(0.5, "rgba(34, 211, 238, 0.14)");
+            lineGrad.addColorStop(1, "rgba(168, 85, 247, 0)");
+          } else if (k === 1) {
+            lineGrad.addColorStop(0, "rgba(192, 132, 252, 0)");
+            lineGrad.addColorStop(0.5, "rgba(217, 70, 239, 0.13)");
+            lineGrad.addColorStop(1, "rgba(56, 189, 248, 0)");
+          } else {
+            lineGrad.addColorStop(0, "rgba(45, 212, 191, 0)");
+            lineGrad.addColorStop(0.5, "rgba(45, 212, 191, 0.12)");
+            lineGrad.addColorStop(1, "rgba(99, 102, 241, 0)");
+          }
+          ctx.lineWidth = Math.max(20, minDim * 0.12);
+          ctx.lineCap = "round";
+          ctx.strokeStyle = lineGrad;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Deep vignette for sleek desktop readability.
+        const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, minDim * 0.2, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+        vig.addColorStop(0, "rgba(0,0,0,0)");
+        vig.addColorStop(1, "rgba(4, 5, 14, 0.52)");
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // --- Shader 3: Cyber Horizon Grid ---
+      function renderCyberGrid(ctx, w, h, t) {
+        const horizonY = h * 0.54;
+
+        // Sky gradient.
+        const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
+        sky.addColorStop(0.0, "#060414");
+        sky.addColorStop(0.42, "#15092d");
+        sky.addColorStop(0.78, "#300e4f");
+        sky.addColorStop(1.0, "#701a75");
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, horizonY + 2);
+
+        // Distant stars.
+        for (let i = 0; i < cyberStars.length; i++) {
+          const s = cyberStars[i];
+          const tw = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+          ctx.fillStyle = `rgba(226, 232, 240, ${tw * 0.75})`;
+          ctx.fillRect(s.x * w, s.y * h, Math.max(1, s.r * (w / 1280)), Math.max(1, s.r * (w / 1280)));
+        }
+
+        // Glowing sun halo & sliced retro disc.
+        const sunX = w * 0.5;
+        const sunY = horizonY - h * 0.04;
+        const sunR = Math.min(w, h) * 0.19;
+
+        const halo = ctx.createRadialGradient(sunX, sunY, sunR * 0.35, sunX, sunY, sunR * 2.5);
+        halo.addColorStop(0, "rgba(244, 114, 182, 0.50)");
+        halo.addColorStop(0.4, "rgba(236, 72, 153, 0.18)");
+        halo.addColorStop(0.75, "rgba(139, 92, 246, 0.06)");
+        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        ctx.clip();
+
+        const sunGrad = ctx.createLinearGradient(0, sunY - sunR, 0, sunY + sunR);
+        sunGrad.addColorStop(0.0, "#fef08a");
+        sunGrad.addColorStop(0.32, "#fb923c");
+        sunGrad.addColorStop(0.68, "#ec4899");
+        sunGrad.addColorStop(1.0, "#a855f7");
+        ctx.fillStyle = sunGrad;
+        ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
+
+        // Scanline horizontal cutouts in lower half of the sun.
+        ctx.fillStyle = "#220a3a";
+        const cutCount = 6;
+        for (let i = 0; i < cutCount; i++) {
+          const offset = (i / cutCount) * sunR * 0.85;
+          const stripeH = (i + 1) * (sunR * 0.022);
+          ctx.fillRect(sunX - sunR, sunY + sunR * 0.06 + offset, sunR * 2, stripeH);
+        }
+        ctx.restore();
+
+        // Distant mountain silhouette.
+        ctx.beginPath();
+        ctx.moveTo(0, horizonY + 2);
+        const peaks = [
+          [0.0, 0.90], [0.08, 0.84], [0.15, 0.91], [0.24, 0.78], [0.33, 0.89],
+          [0.41, 0.93], [0.50, 0.96], [0.59, 0.92], [0.68, 0.82], [0.77, 0.90],
+          [0.86, 0.80], [0.94, 0.88], [1.0, 0.86],
+        ];
+        for (let i = 0; i < peaks.length; i++) {
+          ctx.lineTo(peaks[i][0] * w, horizonY * peaks[i][1] + (1 - peaks[i][1]) * horizonY * 0.25);
+        }
+        ctx.lineTo(w, horizonY + 2);
+        ctx.closePath();
+        ctx.fillStyle = "#0b0518";
+        ctx.fill();
+
+        // Ground plane gradient.
+        const floor = ctx.createLinearGradient(0, horizonY, 0, h);
+        floor.addColorStop(0.0, "#120624");
+        floor.addColorStop(0.35, "#090418");
+        floor.addColorStop(1.0, "#04020a");
+        ctx.fillStyle = floor;
+        ctx.fillRect(0, horizonY, w, h - horizonY);
+
+        // Perspective glowing horizon grid.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, horizonY, w, h - horizonY);
+        ctx.clip();
+
+        const vanishX = w * 0.5;
+        const floorH = h - horizonY;
+        const lineW = Math.max(1, w / 1000);
+
+        // Horizontal gliding depth lines.
+        const hLines = 18;
+        const scroll = (t * 0.42) % 1;
+        for (let i = 0; i < hLines; i++) {
+          const d = (i + scroll) / hLines;
+          const persp = d * d * d;
+          const y = horizonY + persp * floorH;
+          const alpha = clamp(0.1 + persp * 0.85, 0, 0.92);
+          ctx.strokeStyle = i % 2 === 0
+            ? `rgba(236, 72, 153, ${alpha * 0.9})`
+            : `rgba(34, 211, 238, ${alpha * 0.72})`;
+          ctx.lineWidth = lineW * (0.7 + persp * 1.4);
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+        }
+
+        // Radial vertical perspective lines.
+        const vCount = 24;
+        for (let i = -vCount; i <= vCount; i++) {
+          const spread = (i / vCount) * 2.4;
+          const bottomX = vanishX + spread * w;
+          const nearCenter = 1 - Math.min(1, Math.abs(i) / vCount);
+          const vGrad = ctx.createLinearGradient(vanishX, horizonY, bottomX, h);
+          vGrad.addColorStop(0, `rgba(244, 114, 182, ${0.12 + nearCenter * 0.35})`);
+          vGrad.addColorStop(0.55, `rgba(34, 211, 238, ${0.35 + nearCenter * 0.42})`);
+          vGrad.addColorStop(1, `rgba(168, 85, 247, ${0.5 + nearCenter * 0.35})`);
+          ctx.strokeStyle = vGrad;
+          ctx.lineWidth = lineW * (0.8 + nearCenter * 0.8);
+          ctx.beginPath();
+          ctx.moveTo(vanishX, horizonY);
+          ctx.lineTo(bottomX, h);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Crisp glowing horizon seam haze.
+        const seam = ctx.createLinearGradient(0, horizonY - h * 0.03, 0, horizonY + h * 0.08);
+        seam.addColorStop(0, "rgba(236, 72, 153, 0)");
+        seam.addColorStop(0.3, "rgba(244, 114, 182, 0.75)");
+        seam.addColorStop(0.45, "rgba(34, 211, 238, 0.45)");
+        seam.addColorStop(1, "rgba(34, 211, 238, 0)");
+        ctx.fillStyle = seam;
+        ctx.fillRect(0, horizonY - h * 0.03, w, h * 0.11);
+      }
+
+      // --- Shader 4: Constellation Drift ---
+      function renderConstellation(ctx, w, h, t) {
+        const dt = clamp(t - lastConstellationSim, -0.1, 0.1);
+        lastConstellationSim = t;
+
+        // Deep obsidian-indigo radial backdrop.
+        const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, w * 0.05, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+        bg.addColorStop(0.0, "#0f172a");
+        bg.addColorStop(0.5, "#090f20");
+        bg.addColorStop(1.0, "#03050c");
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        // Soft drifting nebula washes.
+        const neb1 = ctx.createRadialGradient(
+          w * (0.28 + Math.sin(t * 0.12) * 0.06),
+          h * (0.34 + Math.cos(t * 0.11) * 0.05),
+          0,
+          w * 0.28,
+          h * 0.34,
+          Math.max(w, h) * 0.45
+        );
+        neb1.addColorStop(0, "rgba(59, 130, 246, 0.14)");
+        neb1.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = neb1;
+        ctx.fillRect(0, 0, w, h);
+
+        const neb2 = ctx.createRadialGradient(
+          w * (0.74 + Math.cos(t * 0.09) * 0.06),
+          h * (0.64 + Math.sin(t * 0.13) * 0.05),
+          0,
+          w * 0.74,
+          h * 0.64,
+          Math.max(w, h) * 0.42
+        );
+        neb2.addColorStop(0, "rgba(139, 92, 246, 0.13)");
+        neb2.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = neb2;
+        ctx.fillRect(0, 0, w, h);
+
+        // Advance node positions smoothly.
+        const nCount = constellationNodes.length;
+        const scale = w / 1280;
+        const maxDist = Math.min(w, h) * 0.19;
+        const maxDistSq = maxDist * maxDist;
+
+        for (let i = 0; i < nCount; i++) {
+          const p = constellationNodes[i];
+          if (dt > 0) {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            if (p.x < -0.02) p.x = 1.02;
+            else if (p.x > 1.02) p.x = -0.02;
+            if (p.y < -0.02) p.y = 1.02;
+            else if (p.y > 1.02) p.y = -0.02;
+          }
+        }
+
+        // Delicate distance-based constellation edges.
+        ctx.lineWidth = Math.max(0.7, 1.0 * scale);
+        for (let i = 0; i < nCount; i++) {
+          const a = constellationNodes[i];
+          const ax = a.x * w;
+          const ay = a.y * h;
+          for (let j = i + 1; j < nCount; j++) {
+            const b = constellationNodes[j];
+            const bx = b.x * w;
+            const by = b.y * h;
+            const dx = ax - bx;
+            const dy = ay - by;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < maxDistSq) {
+              const alpha = (1 - Math.sqrt(dSq) / maxDist) * 0.34 * ((a.depth + b.depth) * 0.5);
+              ctx.strokeStyle = `rgba(147, 197, 253, ${alpha.toFixed(3)})`;
+              ctx.beginPath();
+              ctx.moveTo(ax, ay);
+              ctx.lineTo(bx, by);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // Glowing star nodes.
+        for (let i = 0; i < nCount; i++) {
+          const p = constellationNodes[i];
+          const px = p.x * w;
+          const py = p.y * h;
+          const pulse = 0.62 + 0.38 * Math.sin(t * (1.2 + p.depth) + p.phase);
+          const rad = Math.max(0.9, p.r * scale * (0.9 + pulse * 0.25));
+          const haloR = rad * 4.2;
+
+          const glow = ctx.createRadialGradient(px, py, 0, px, py, haloR);
+          if (p.hueChoice > 0.7) {
+            glow.addColorStop(0, `rgba(196, 181, 253, ${0.7 * pulse})`);
+            glow.addColorStop(1, "rgba(139, 92, 246, 0)");
+          } else if (p.hueChoice > 0.35) {
+            glow.addColorStop(0, `rgba(125, 211, 252, ${0.75 * pulse})`);
+            glow.addColorStop(1, "rgba(56, 189, 248, 0)");
+          } else {
+            glow.addColorStop(0, `rgba(224, 242, 254, ${0.85 * pulse})`);
+            glow.addColorStop(1, "rgba(96, 165, 250, 0)");
+          }
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(px, py, haloR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = `rgba(248, 250, 252, ${0.75 + 0.25 * pulse})`;
+          ctx.beginPath();
+          ctx.arc(px, py, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Occasional subtle shooting stars.
+        if (dt > 0 && t >= nextMeteorAt && shootingStars.length < 2) {
+          shootingStars.push({
+            x: 0.1 + Math.random() * 0.65,
+            y: 0.06 + Math.random() * 0.32,
+            vx: 0.26 + Math.random() * 0.16,
+            vy: 0.11 + Math.random() * 0.08,
+            life: 0,
+            maxLife: 1.05 + Math.random() * 0.45,
+          });
+          nextMeteorAt = t + 4.5 + Math.random() * 5.0;
+        }
+
+        for (let i = shootingStars.length - 1; i >= 0; i--) {
+          const m = shootingStars[i];
+          if (dt > 0) {
+            m.x += m.vx * dt;
+            m.y += m.vy * dt;
+            m.life += dt;
+          }
+          const prog = m.life / m.maxLife;
+          if (prog >= 1) {
+            shootingStars.splice(i, 1);
+            continue;
+          }
+          const alpha = Math.sin(prog * Math.PI) * 0.85;
+          const hx = m.x * w;
+          const hy = m.y * h;
+          const tx = (m.x - m.vx * 0.28) * w;
+          const ty = (m.y - m.vy * 0.28) * h;
+          const mg = ctx.createLinearGradient(tx, ty, hx, hy);
+          mg.addColorStop(0, "rgba(147, 197, 253, 0)");
+          mg.addColorStop(1, `rgba(224, 242, 254, ${alpha.toFixed(3)})`);
+          ctx.strokeStyle = mg;
+          ctx.lineWidth = Math.max(1.2, 2.0 * scale);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(hx, hy);
+          ctx.stroke();
+        }
+      }
+
+      function renderShader(t) {
+        const w = shaderCanvas.width;
+        const h = shaderCanvas.height;
+        if (!w || !h || !shaderCtx) return;
+
+        switch (state.builtinName) {
+          case "liquid-plasma":
+            renderLiquidPlasma(shaderCtx, w, h, t);
+            break;
+          case "cyber-grid":
+            renderCyberGrid(shaderCtx, w, h, t);
+            break;
+          case "constellation":
+            renderConstellation(shaderCtx, w, h, t);
+            break;
+          case "aurora":
+          default:
+            renderAurora(shaderCtx, w, h, t);
+            break;
+        }
+      }
+
+      function drawVideoToCanvas() {
+        if (mediaVideo.readyState < 2 || !mediaVideo.videoWidth || !mediaVideo.videoHeight) return;
+        const cw = shaderCanvas.width;
+        const ch = shaderCanvas.height;
+        if (!cw || !ch || !shaderCtx) return;
+
+        shaderCtx.fillStyle = "#000";
+        shaderCtx.fillRect(0, 0, cw, ch);
+
+        const vw = mediaVideo.videoWidth;
+        const vh = mediaVideo.videoHeight;
+        let dx = 0;
+        let dy = 0;
+        let dw = cw;
+        let dh = ch;
+        if (state.fit === "cover") {
+          const r = vw / vh;
+          const cr = cw / ch;
+          if (r > cr) { dh = ch; dw = ch * r; dx = (cw - dw) * 0.5; }
+          else { dw = cw; dh = cw / r; dy = (ch - dh) * 0.5; }
+        } else if (state.fit === "contain") {
+          const r = vw / vh;
+          const cr = cw / ch;
+          if (r > cr) { dw = cw; dh = cw / r; dy = (ch - dh) * 0.5; }
+          else { dh = ch; dw = ch * r; dx = (cw - dw) * 0.5; }
+        }
+        try {
+          shaderCtx.drawImage(mediaVideo, dx, dy, dw, dh);
+        } catch (_err) {}
+      }
+
+      function applyVideoPresentation() {
+        if (state.kind !== "video") {
+          mediaVideo.classList.remove("video-bg-decoder");
+          return;
+        }
+        if (isThrottledVideoCanvas()) {
+          mediaVideo.classList.add("video-bg-decoder");
+          shaderCanvas.hidden = false;
+          resizeCanvases();
+          drawVideoToCanvas();
+          if (!state.paused) startLoop();
+        } else {
+          stopLoop();
+          mediaVideo.classList.remove("video-bg-decoder");
+          shaderCanvas.hidden = true;
+          releaseCanvas(shaderCanvas);
+          applyFit(mediaVideo, state.fit);
+        }
+      }
+
+      function startLoop() {
+        stopLoop();
+        const wantsLoop = state.kind === "builtin" || isThrottledVideoCanvas();
+        if (state.paused || !wantsLoop) return;
+        state.nextFrameAt = 0;
+
+        const tick = (now) => {
+          const keepLoop = state.kind === "builtin" || isThrottledVideoCanvas();
+          if (state.paused || !keepLoop) {
+            state.rafId = null;
+            return;
+          }
+
+          if (state.fpsCap > 0) {
+            const minInterval = 1000 / state.fpsCap;
+            if (state.nextFrameAt > 0 && now + 0.5 < state.nextFrameAt) {
+              state.rafId = requestAnimationFrame(tick);
+              return;
+            }
+            if (state.nextFrameAt === 0 || now - state.nextFrameAt > minInterval * 2) {
+              state.nextFrameAt = now + minInterval;
+            } else {
+              state.nextFrameAt += minInterval;
+            }
+          } else {
+            state.nextFrameAt = 0;
+          }
+          state.lastRenderTime = now;
+
+          const rawDt = state.lastLoopTime > 0 ? (now - state.lastLoopTime) / 1000 : 0.016;
+          state.lastLoopTime = now;
+          const dt = clamp(rawDt, 0, 0.1);
+          if (state.kind === "builtin") {
+            state.simTime += dt * clamp(state.speed, 0.25, 2.0);
+            renderShader(state.simTime);
+          } else {
+            drawVideoToCanvas();
+          }
+          if (state.telemetryEnabled) state.telemetryFrames += 1;
+          state.rafId = requestAnimationFrame(tick);
+        };
+
+        state.rafId = requestAnimationFrame(tick);
+      }
+
+      // Draw image to freezeCanvas respecting CSS object-fit (cover/contain/fill).
+      function drawImageToFreezeCanvas() {
+        if (!mediaImage.complete || !mediaImage.naturalWidth || !mediaImage.naturalHeight) return;
+        const vw = Math.max(1, window.innerWidth || 1280);
+        const vh = Math.max(1, window.innerHeight || 720);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const scale = clamp(Number(state.resolutionScale) || 100, 50, 100) / 100;
+        const cw = Math.max(160, Math.floor(vw * dpr * scale));
+        const ch = Math.max(90, Math.floor(vh * dpr * scale));
+        freezeCanvas.width = cw;
+        freezeCanvas.height = ch;
+
+        freezeCtx.fillStyle = "#000";
+        freezeCtx.fillRect(0, 0, cw, ch);
+
+        const iw = mediaImage.naturalWidth;
+        const ih = mediaImage.naturalHeight;
+        let dx = 0;
+        let dy = 0;
+        let dw = cw;
+        let dh = ch;
+
+        if (state.fit === "cover") {
+          const imgRatio = iw / ih;
+          const canvasRatio = cw / ch;
+          if (imgRatio > canvasRatio) {
+            dh = ch;
+            dw = ch * imgRatio;
+            dx = (cw - dw) * 0.5;
+          } else {
+            dw = cw;
+            dh = cw / imgRatio;
+            dy = (ch - dh) * 0.5;
+          }
+        } else if (state.fit === "contain") {
+          const imgRatio = iw / ih;
+          const canvasRatio = cw / ch;
+          if (imgRatio > canvasRatio) {
+            dw = cw;
+            dh = cw / imgRatio;
+            dy = (ch - dh) * 0.5;
+          } else {
+            dh = ch;
+            dw = ch * imgRatio;
+            dx = (cw - dw) * 0.5;
+          }
+        }
+
+        try {
+          freezeCtx.drawImage(mediaImage, dx, dy, dw, dh);
+        } catch (_err) {
+          // Ignore tainted draw issues.
+        }
+      }
+
+      function applyFit(el, fit) {
+        el.style.objectFit = fit === "contain" || fit === "fill" ? fit : "cover";
+      }
+
+      function applyAudio() {
+        const vol = clamp(Number(state.volume) || 0, 0, 100) / 100;
+        const isMuted = Boolean(state.muted) || vol <= 0;
+        mediaVideo.defaultMuted = isMuted;
+        if (isMuted) {
+          mediaVideo.setAttribute("muted", "");
+        } else {
+          mediaVideo.removeAttribute("muted");
+        }
+        mediaVideo.muted = isMuted;
+        mediaVideo.volume = vol;
+      }
+
+      function applySpeed() {
+        const spd = clamp(Number(state.speed) || 1.0, 0.25, 2.0);
+        try {
+          mediaVideo.playbackRate = spd;
+        } catch (_err) {
+          // Some streams disallow certain rates.
+        }
+      }
+
+      function applyKenBurns() {
+        const useKb = state.kind === "image" && Boolean(state.kenBurns);
+        mediaImage.classList.toggle("ken-burns", useKb);
+        mediaImage.classList.toggle("is-paused", state.paused);
+      }
+
+      function applyPauseState() {
+        if (state.kind === "builtin") {
+          if (state.paused) {
+            stopLoop();
+          } else {
+            startLoop();
+          }
+        } else if (state.kind === "video") {
+          if (state.paused) {
+            stopLoop();
+            mediaVideo.pause();
+          } else if (mediaVideo.src) {
+            applyAudio();
+            mediaVideo.play().catch(() => {});
+            if (isThrottledVideoCanvas()) startLoop();
+          }
+        } else if (state.kind === "animated_image") {
+          if (state.paused) {
+            if (!state.animatedFrozen && mediaImage.complete && mediaImage.naturalWidth > 0) {
+              drawImageToFreezeCanvas();
+              freezeCanvas.hidden = false;
+              mediaImage.hidden = true;
+              state.animatedFrozen = true;
+            }
+          } else {
+            mediaImage.hidden = false;
+            freezeCanvas.hidden = true;
+            releaseCanvas(freezeCanvas);
+            state.animatedFrozen = false;
+          }
+        } else if (state.kind === "image") {
+          applyKenBurns();
+        } else if (state.kind === "html" || state.kind === "web_url") {
+          mediaFrame.classList.toggle("is-paused", state.paused);
+          try {
+            if (mediaFrame.contentWindow) {
+              mediaFrame.contentWindow.postMessage(
+                { type: state.paused ? "wallpaperio_pause" : "wallpaperio_resume" },
+                "*"
+              );
+            }
+          } catch (_err) {
+            // Cross-origin iframe messaging ignored if blocked.
+          }
+        }
+
+        if (state.paused) {
+          stopColorTimer();
+        } else {
+          startColorTimer();
+        }
+      }
+
+      function loadWallpaper(msg) {
+        state.loadGeneration += 1;
+        const gen = state.loadGeneration;
+
+        clearError();
+        stopLoop();
+        stopColorTimer();
+        cancelAudioDecodeCheck();
+        state.videoPresentedFrames = 0;
+        state.lastVideoFrames = 0;
+        state.telemetryFrames = 0;
+        state.lastTelemetryTs = performance.now();
+
+        state.kind = msg.kind || "builtin";
+        state.builtinName = normalizeBuiltinName(msg.builtin_name || msg.url);
+        state.url = String(msg.url || "");
+        state.fit = msg.fit === "contain" || msg.fit === "fill" ? msg.fit : "cover";
+        state.speed = clamp(Number(msg.speed) || 1.0, 0.25, 2.0);
+        state.muted = msg.muted !== undefined ? Boolean(msg.muted) : true;
+        state.volume = clamp(Number(msg.volume) || 0, 0, 100);
+        state.kenBurns = msg.ken_burns !== undefined ? Boolean(msg.ken_burns) : true;
+        if (msg.fps_cap !== undefined) state.fpsCap = Math.max(0, Number(msg.fps_cap) || 0);
+        if (msg.resolution_scale !== undefined) {
+          state.resolutionScale = clamp(Number(msg.resolution_scale) || 100, 50, 100);
+        }
+        if (msg.video_power_mode !== undefined) {
+          state.videoPowerMode =
+            msg.video_power_mode === "throttled_canvas" ? "throttled_canvas" : "direct_overlay";
+        }
+        if (msg.color_interval_ms !== undefined) {
+          state.colorIntervalMs = clamp(Number(msg.color_interval_ms) || 2500, 500, 60000);
+        }
+        if (msg.color_sampling_enabled !== undefined) {
+          state.colorSamplingEnabled = Boolean(msg.color_sampling_enabled);
+        }
+
+        state.animatedFrozen = false;
+        hideAllLayers();
+        releaseCanvas(freezeCanvas);
+        if (state.kind !== "builtin" || state.builtinName !== "liquid-plasma") {
+          plasmaSprites = null;
+        }
+        if (state.kind !== "builtin" && !isThrottledVideoCanvas()) {
+          releaseCanvas(shaderCanvas);
+        }
+
+        // Reset inactive media sources to free RAM/GPU cleanly.
+        if (state.kind !== "video") {
+          mediaVideo.pause();
+          mediaVideo.removeAttribute("src");
+          mediaVideo.load();
+        }
+        if (state.kind !== "html" && state.kind !== "web_url") {
+          mediaFrame.src = "about:blank";
+        }
+        if (state.kind !== "image" && state.kind !== "animated_image") {
+          mediaImage.removeAttribute("src");
+          mediaImage.classList.remove("ken-burns", "is-paused");
+        }
+
+        if (state.kind === "builtin") {
+          shaderCanvas.hidden = false;
+          resizeCanvases();
+          renderShader(state.simTime);
+          if (!state.paused) startLoop();
+          scheduleInitialSample(gen, 120);
+        } else if (state.kind === "video") {
+          applyFit(mediaVideo, state.fit);
+          applyAudio();
+          applySpeed();
+          mediaVideo.hidden = false;
+          mediaVideo.src = state.url;
+          mediaVideo.load();
+          applyAudio();
+          applyVideoPresentation();
+          if (!state.paused) {
+            mediaVideo.play().catch((err) => {
+              if (gen !== state.loadGeneration || (err && err.name === "AbortError")) return;
+              if (!mediaVideo.muted) {
+                mediaVideo.muted = true;
+                mediaVideo.play().catch(() => {});
+                showError("Unmuted autoplay blocked; retrying muted: " + err.message);
+              } else {
+                showError("Video playback blocked or codec unsupported: " + err.message);
+              }
+            });
+          }
+          scheduleInitialSample(gen, 380);
+        } else if (state.kind === "animated_image") {
+          applyFit(mediaImage, state.fit);
+          mediaImage.classList.remove("ken-burns", "is-paused");
+          mediaImage.crossOrigin = "anonymous";
+          mediaImage.hidden = false;
+          mediaImage.onload = () => {
+            if (gen !== state.loadGeneration) return;
+            clearError();
+            if (state.paused) {
+              drawImageToFreezeCanvas();
+              freezeCanvas.hidden = false;
+              mediaImage.hidden = true;
+              state.animatedFrozen = true;
+            }
+            scheduleInitialSample(gen, 80);
+          };
+          mediaImage.src = state.url;
+        } else if (state.kind === "image") {
+          applyFit(mediaImage, state.fit);
+          mediaImage.crossOrigin = "anonymous";
+          mediaImage.hidden = false;
+          applyKenBurns();
+          mediaImage.onload = () => {
+            if (gen !== state.loadGeneration) return;
+            clearError();
+            scheduleInitialSample(gen, 80);
+          };
+          mediaImage.src = state.url;
+        } else if (state.kind === "html" || state.kind === "web_url") {
+          mediaFrame.hidden = false;
+          mediaFrame.classList.toggle("is-paused", state.paused);
+          mediaFrame.src = state.url || "about:blank";
+          scheduleInitialSample(gen, 450);
+        }
+
+        if (!state.paused) {
+          startColorTimer();
+        }
+      }
+
+      mediaVideo.addEventListener("error", () => {
+        if (state.kind !== "video" || !mediaVideo.getAttribute("src")) return;
+        const code = mediaVideo.error ? mediaVideo.error.code : 0;
+        const desc =
+          code === 4
+            ? "Video format or codec is not supported by WebView2."
+            : code === 3
+            ? "Video decoding error occurred."
+            : code === 2
+            ? "Network/local streaming error while reading video."
+            : "Could not play the selected video file.";
+        showError(desc);
+      });
+
+      let audioCheckTimerId = null;
+
+      function cancelAudioDecodeCheck() {
+        if (audioCheckTimerId !== null) {
+          clearTimeout(audioCheckTimerId);
+          audioCheckTimerId = null;
+        }
+      }
+
+      function scheduleAudioDecodeCheck() {
+        cancelAudioDecodeCheck();
+        if (state.kind !== "video" || state.paused || state.muted || state.volume <= 0) return;
+        const gen = state.loadGeneration;
+        audioCheckTimerId = setTimeout(() => {
+          audioCheckTimerId = null;
+          if (gen !== state.loadGeneration || state.kind !== "video" || state.paused) return;
+          if (mediaVideo.muted || mediaVideo.volume <= 0 || mediaVideo.paused) return;
+
+          const hasTrackInfo =
+            mediaVideo.audioTracks && typeof mediaVideo.audioTracks.length === "number";
+          const decodedBytes =
+            typeof mediaVideo.webkitAudioDecodedByteCount === "number"
+              ? mediaVideo.webkitAudioDecodedByteCount
+              : null;
+
+          if ((hasTrackInfo && mediaVideo.audioTracks.length === 0) || decodedBytes === 0) {
+            sendToHost({
+              type: "audio_status",
+              monitor_id: monitorId,
+              playing_audio: false,
+              note: "Video is playing, but 0 audio bytes were decoded. The file may have no audio track or use an unsupported audio codec (e.g. AC-3/DTS). Convert audio to AAC or Opus (.mp4/.webm).",
+            });
+          }
+        }, 1500);
+      }
+
+      function playTestChime() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) {
+            throw new Error("Web Audio API is unavailable");
+          }
+          const ctx = new AudioCtx();
+          const playNotes = () => {
+            const now = ctx.currentTime;
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.exponentialRampToValueAtTime(0.18, now + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+            gain.connect(ctx.destination);
+
+            const osc1 = ctx.createOscillator();
+            osc1.type = "sine";
+            osc1.frequency.setValueAtTime(523.25, now);
+            osc1.frequency.setValueAtTime(659.25, now + 0.11);
+            osc1.connect(gain);
+            osc1.start(now);
+            osc1.stop(now + 0.29);
+
+            setTimeout(() => {
+              ctx.close().catch(() => {});
+            }, 450);
+
+            sendToHost({
+              type: "audio_status",
+              monitor_id: monitorId,
+              playing_audio: true,
+              note: "Audio output verified on " + monitorId + ".",
+            });
+          };
+
+          if (ctx.state === "suspended") {
+            ctx.resume().then(playNotes).catch((err) => {
+              sendToHost({
+                type: "audio_status",
+                monitor_id: monitorId,
+                playing_audio: false,
+                note: "Audio test blocked: " + (err && err.message ? err.message : String(err)),
+              });
+            });
+          } else {
+            playNotes();
+          }
+        } catch (err) {
+          sendToHost({
+            type: "audio_status",
+            monitor_id: monitorId,
+            playing_audio: false,
+            note: "Audio test failed: " + (err && err.message ? err.message : String(err)),
+          });
+        }
+      }
+
+      mediaVideo.addEventListener("loadedmetadata", () => {
+        if (state.kind !== "video") return;
+        applyAudio();
+        applySpeed();
+      });
+
+      mediaVideo.addEventListener("loadeddata", () => {
+        if (state.kind !== "video") return;
+        clearError();
+        applySpeed();
+        applyAudio();
+        if (isThrottledVideoCanvas()) drawVideoToCanvas();
+      });
+
+      mediaVideo.addEventListener("playing", () => {
+        if (state.kind !== "video") return;
+        applyAudio();
+        scheduleAudioDecodeCheck();
+        ensureVideoFrameProbe();
+      });
+
+      mediaVideo.addEventListener("pause", () => {
+        cancelAudioDecodeCheck();
+        cancelVideoFrameProbe();
+      });
+
+      mediaImage.addEventListener("error", () => {
+        if ((state.kind !== "image" && state.kind !== "animated_image") || !mediaImage.getAttribute("src")) {
+          return;
+        }
+        // Retry without CORS header in case an external image blocks anonymous CORS.
+        if (mediaImage.crossOrigin) {
+          mediaImage.removeAttribute("crossorigin");
+          mediaImage.src = state.url;
+          return;
+        }
+        showError("Unable to load the selected image file or URL.");
+      });
+
+      // --- Hue-Bucketed Vibrant Color Extraction ---
+      function rgbToHsl(r, g, b) {
+        const rn = r / 255;
+        const gn = g / 255;
+        const bn = b / 255;
+        const max = Math.max(rn, gn, bn);
+        const min = Math.min(rn, gn, bn);
+        const l = (max + min) * 0.5;
+        if (max === min) return [0, 0, l];
+        const d = max - min;
+        const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        let h;
+        if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+        else if (max === gn) h = (bn - rn) / d + 2;
+        else h = (rn - gn) / d + 4;
+        return [h * 60, s, l];
+      }
+
+      function hslToRgb(h, s, l) {
+        const hn = ((h % 360) + 360) % 360;
+        const c = (1 - Math.abs(2 * l - 1)) * s;
+        const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+        const m = l - c * 0.5;
+        let r = 0, g = 0, b = 0;
+        if (hn < 60) { r = c; g = x; }
+        else if (hn < 120) { r = x; g = c; }
+        else if (hn < 180) { g = c; b = x; }
+        else if (hn < 240) { g = x; b = c; }
+        else if (hn < 300) { r = x; b = c; }
+        else { r = c; b = x; }
+        return [
+          Math.round(clamp((r + m) * 255, 0, 255)),
+          Math.round(clamp((g + m) * 255, 0, 255)),
+          Math.round(clamp((b + m) * 255, 0, 255)),
+        ];
+      }
+
+      function emitFallbackColor() {
+        const fb = THEME_FALLBACKS[state.builtinName] || THEME_FALLBACKS.aurora;
+        sendToHost({
+          type: "color_sample",
+          monitor_id: monitorId,
+          primary: fb.primary.slice(),
+          secondary: fb.secondary.slice(),
+          luminance: fb.luminance,
+        });
+      }
+
+      function sampleDominantColors() {
+        if (state.paused || !state.colorSamplingEnabled) return;
+
+        let source = null;
+        if (state.kind === "builtin") {
+          source = shaderCanvas;
+        } else if (state.kind === "video") {
+          if (mediaVideo.readyState >= 2 && mediaVideo.videoWidth > 0) source = mediaVideo;
+        } else if (state.kind === "image" || state.kind === "animated_image") {
+          if (state.animatedFrozen && freezeCanvas.width > 0) source = freezeCanvas;
+          else if (mediaImage.complete && mediaImage.naturalWidth > 0) source = mediaImage;
+        } else {
+          // Cross-origin html/web_url iframes cannot be pixel-read safely; use subtle theme fallback.
+          emitFallbackColor();
+          return;
+        }
+
+        if (!source || !sampleCtx) return;
+
+        try {
+          sampleCtx.clearRect(0, 0, SAMPLE_W, SAMPLE_H);
+          sampleCtx.drawImage(source, 0, 0, SAMPLE_W, SAMPLE_H);
+          const data = sampleCtx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
+
+          const buckets = Array.from({ length: 12 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+          let lumSum = 0;
+          let count = 0;
+          let avgR = 0, avgG = 0, avgB = 0;
+
+          for (let i = 0; i < data.length; i += 4) {
+            const a = data[i + 3];
+            if (a < 32) continue;
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+            lumSum += lum;
+            avgR += r;
+            avgG += g;
+            avgB += b;
+            count += 1;
+
+            const [h, s, l] = rgbToHsl(r, g, b);
+            if (l < 0.06 || l > 0.94) continue;
+            const midBoost = 1 - Math.abs(l - 0.52) * 1.15;
+            const weight = Math.max(0.02, (0.12 + s * s * 2.8) * Math.max(0.25, midBoost));
+            const bi = Math.floor(((h % 360) + 360) % 360 / 30) % 12;
+            const bucket = buckets[bi];
+            bucket.w += weight;
+            bucket.r += r * weight;
+            bucket.g += g * weight;
+            bucket.b += b * weight;
+          }
+
+          if (!count) {
+            emitFallbackColor();
+            return;
+          }
+
+          const luminance = clamp(Number((lumSum / count).toFixed(3)), 0, 1);
+
+          let primaryIdx = -1;
+          let bestW = 0;
+          for (let i = 0; i < 12; i++) {
+            if (buckets[i].w > bestW) {
+              bestW = buckets[i].w;
+              primaryIdx = i;
+            }
+          }
+
+          let primary;
+          if (primaryIdx >= 0 && bestW > 0.25) {
+            const bp = buckets[primaryIdx];
+            primary = [
+              Math.round(bp.r / bp.w),
+              Math.round(bp.g / bp.w),
+              Math.round(bp.b / bp.w),
+            ];
+          } else {
+            primary = [
+              Math.round(avgR / count),
+              Math.round(avgG / count),
+              Math.round(avgB / count),
+            ];
+          }
+
+          // Pick secondary from a distinct hue bucket (>= 2 buckets / ~60deg away).
+          let secondaryIdx = -1;
+          let secW = 0;
+          for (let i = 0; i < 12; i++) {
+            if (primaryIdx >= 0) {
+              const dist = Math.min(Math.abs(i - primaryIdx), 12 - Math.abs(i - primaryIdx));
+              if (dist < 2) continue;
+            }
+            if (buckets[i].w > secW) {
+              secW = buckets[i].w;
+              secondaryIdx = i;
+            }
+          }
+
+          let secondary;
+          if (secondaryIdx >= 0 && secW > 0.15) {
+            const bs = buckets[secondaryIdx];
+            secondary = [
+              Math.round(bs.r / bs.w),
+              Math.round(bs.g / bs.w),
+              Math.round(bs.b / bs.w),
+            ];
+          } else {
+            const [ph, ps, pl] = rgbToHsl(primary[0], primary[1], primary[2]);
+            secondary = hslToRgb(ph + 48, clamp(Math.max(ps, 0.55), 0.3, 0.9), clamp(pl, 0.38, 0.65));
+          }
+
+          sendToHost({
+            type: "color_sample",
+            monitor_id: monitorId,
+            primary,
+            secondary,
+            luminance,
+          });
+        } catch (_err) {
+          emitFallbackColor();
+        }
+      }
+
+      function cancelVideoFrameProbe() {
+        if (state.vfcHandle !== null && typeof mediaVideo.cancelVideoFrameCallback === "function") {
+          try { mediaVideo.cancelVideoFrameCallback(state.vfcHandle); } catch (_err) {}
+        }
+        state.vfcHandle = null;
+      }
+
+      function ensureVideoFrameProbe() {
+        if (
+          !state.telemetryEnabled ||
+          state.kind !== "video" ||
+          state.paused ||
+          isThrottledVideoCanvas() ||
+          typeof mediaVideo.requestVideoFrameCallback !== "function"
+        ) {
+          cancelVideoFrameProbe();
+          return;
+        }
+        if (state.vfcHandle !== null) return;
+        const onFrame = () => {
+          state.vfcHandle = null;
+          if (!state.telemetryEnabled || state.kind !== "video" || state.paused || isThrottledVideoCanvas()) {
+            return;
+          }
+          state.videoPresentedFrames += 1;
+          state.vfcHandle = mediaVideo.requestVideoFrameCallback(onFrame);
+        };
+        state.vfcHandle = mediaVideo.requestVideoFrameCallback(onFrame);
+      }
+
+      function stopTelemetryTimer() {
+        if (state.telemetryTimerId !== null) {
+          clearInterval(state.telemetryTimerId);
+          state.telemetryTimerId = null;
+        }
+        if (state.telemetryWarmupId !== null) {
+          clearTimeout(state.telemetryWarmupId);
+          state.telemetryWarmupId = null;
+        }
+        cancelVideoFrameProbe();
+        state.telemetryFrames = 0;
+        state.videoPresentedFrames = 0;
+        state.lastTelemetryTs = 0;
+        state.lastVideoFrames = 0;
+      }
+
+      function emitTelemetrySample() {
+        if (!state.telemetryEnabled) return;
+        const now = performance.now();
+        const elapsed = state.lastTelemetryTs > 0 ? (now - state.lastTelemetryTs) / 1000 : 0;
+        let fps = 0;
+
+        if (!state.paused) {
+          if (state.kind === "builtin" || isThrottledVideoCanvas()) {
+            if (elapsed > 0.1) fps = state.telemetryFrames / elapsed;
+          } else if (state.kind === "video") {
+            ensureVideoFrameProbe();
+            if (elapsed > 0.1 && typeof mediaVideo.requestVideoFrameCallback === "function") {
+              fps = state.videoPresentedFrames / elapsed;
+            } else if (typeof mediaVideo.getVideoPlaybackQuality === "function") {
+              const total = mediaVideo.getVideoPlaybackQuality().totalVideoFrames || 0;
+              if (elapsed > 0.1 && state.lastVideoFrames >= 0 && total >= state.lastVideoFrames) {
+                fps = (total - state.lastVideoFrames) / elapsed;
+              }
+              state.lastVideoFrames = total;
+            }
+          }
+        } else if (state.kind === "video" && typeof mediaVideo.getVideoPlaybackQuality === "function") {
+          state.lastVideoFrames = mediaVideo.getVideoPlaybackQuality().totalVideoFrames || 0;
+        }
+
+        state.telemetryFrames = 0;
+        state.videoPresentedFrames = 0;
+        state.lastTelemetryTs = now;
+
+        let resolution = `${window.innerWidth || 0}x${window.innerHeight || 0}`;
+        if (state.kind === "builtin" || isThrottledVideoCanvas()) {
+          resolution = `${shaderCanvas.width}x${shaderCanvas.height}`;
+        } else if (state.kind === "video" && mediaVideo.videoWidth > 0) {
+          resolution = `${mediaVideo.videoWidth}x${mediaVideo.videoHeight}`;
+        } else if ((state.kind === "image" || state.kind === "animated_image") && mediaImage.naturalWidth > 0) {
+          resolution = `${mediaImage.naturalWidth}x${mediaImage.naturalHeight}`;
+        }
+
+        sendToHost({
+          type: "telemetry",
+          monitor_id: monitorId,
+          fps: Math.max(0, Math.min(360, Number(fps.toFixed(1)))),
+          resolution,
+          kind: state.kind,
+        });
+      }
+
+      function startTelemetryTimer() {
+        stopTelemetryTimer();
+        if (!state.telemetryEnabled) return;
+        state.lastTelemetryTs = performance.now();
+        if (state.kind === "video" && typeof mediaVideo.getVideoPlaybackQuality === "function") {
+          state.lastVideoFrames = mediaVideo.getVideoPlaybackQuality().totalVideoFrames || 0;
+        }
+        ensureVideoFrameProbe();
+        state.telemetryWarmupId = setTimeout(() => {
+          state.telemetryWarmupId = null;
+          emitTelemetrySample();
+        }, 600);
+        state.telemetryTimerId = setInterval(emitTelemetrySample, 1000);
+      }
+
+      function stopColorTimer() {
+        if (state.colorTimerId !== null) {
+          clearInterval(state.colorTimerId);
+          state.colorTimerId = null;
+        }
+        if (state.initialSampleTimerId !== null) {
+          clearTimeout(state.initialSampleTimerId);
+          state.initialSampleTimerId = null;
+        }
+      }
+
+      function startColorTimer() {
+        if (state.colorTimerId !== null) {
+          clearInterval(state.colorTimerId);
+          state.colorTimerId = null;
+        }
+        if (state.paused || !state.colorSamplingEnabled) return;
+        const interval = clamp(Number(state.colorIntervalMs) || 2500, 500, 60000);
+        state.colorTimerId = setInterval(sampleDominantColors, interval);
+      }
+
+      function scheduleInitialSample(gen, delayMs) {
+        if (state.initialSampleTimerId !== null) {
+          clearTimeout(state.initialSampleTimerId);
+        }
+        state.initialSampleTimerId = setTimeout(() => {
+          state.initialSampleTimerId = null;
+          if (gen === state.loadGeneration && !state.paused && state.colorSamplingEnabled) {
+            sampleDominantColors();
+          }
+        }, delayMs);
+      }
+
+      function handleHostMessage(raw) {
+        let msg = raw;
+        if (typeof msg === "string") {
+          try {
+            msg = JSON.parse(msg);
+          } catch (_err) {
+            return;
+          }
+        }
+        if (!msg || typeof msg !== "object") return;
+
+        switch (msg.type) {
+          case "load_wallpaper":
+            loadWallpaper(msg);
+            break;
+          case "pause":
+            state.paused = true;
+            applyPauseState();
+            break;
+          case "resume":
+            state.paused = false;
+            applyPauseState();
+            break;
+          case "set_fps_limit":
+            state.fpsCap = Math.max(0, Number(msg.fps_cap) || 0);
+            state.lastRenderTime = 0;
+            state.nextFrameAt = 0;
+            state.telemetryFrames = 0;
+            state.videoPresentedFrames = 0;
+            state.lastTelemetryTs = performance.now();
+            if (state.kind === "video") {
+              applyVideoPresentation();
+              ensureVideoFrameProbe();
+            } else if (state.kind === "builtin" && !state.paused && state.rafId === null) {
+              startLoop();
+            }
+            break;
+          case "set_resolution_scale":
+            state.resolutionScale = clamp(Number(msg.resolution_scale) || 100, 50, 100);
+            resizeCanvases();
+            break;
+          case "set_video_power_mode":
+            state.videoPowerMode =
+              msg.mode === "throttled_canvas" ? "throttled_canvas" : "direct_overlay";
+            state.nextFrameAt = 0;
+            state.telemetryFrames = 0;
+            state.videoPresentedFrames = 0;
+            state.lastTelemetryTs = performance.now();
+            applyVideoPresentation();
+            ensureVideoFrameProbe();
+            break;
+          case "set_fit":
+            state.fit = msg.fit === "contain" || msg.fit === "fill" ? msg.fit : "cover";
+            if (msg.ken_burns !== undefined) state.kenBurns = Boolean(msg.ken_burns);
+            if (state.kind === "video") {
+              applyFit(mediaVideo, state.fit);
+              if (isThrottledVideoCanvas()) drawVideoToCanvas();
+            } else if (state.kind === "image" || state.kind === "animated_image") {
+              applyFit(mediaImage, state.fit);
+              applyKenBurns();
+              if (state.animatedFrozen) drawImageToFreezeCanvas();
+            }
+            break;
+          case "set_audio":
+            if (msg.muted !== undefined) state.muted = Boolean(msg.muted);
+            if (msg.volume !== undefined) state.volume = clamp(Number(msg.volume) || 0, 0, 100);
+            applyAudio();
+            if (state.muted || state.volume <= 0) {
+              cancelAudioDecodeCheck();
+            } else {
+              scheduleAudioDecodeCheck();
+            }
+            break;
+          case "test_audio":
+            playTestChime();
+            break;
+          case "set_speed":
+            state.speed = clamp(Number(msg.speed) || 1.0, 0.25, 2.0);
+            applySpeed();
+            break;
+          case "set_color_sampling":
+            if (msg.enabled !== undefined) state.colorSamplingEnabled = Boolean(msg.enabled);
+            if (msg.interval_ms !== undefined) {
+              state.colorIntervalMs = clamp(Number(msg.interval_ms) || 2500, 500, 60000);
+            }
+            if (state.colorSamplingEnabled && !state.paused) {
+              startColorTimer();
+              sampleDominantColors();
+            } else {
+              stopColorTimer();
+            }
+            break;
+          case "set_telemetry":
+            state.telemetryEnabled = Boolean(msg.enabled);
+            if (state.telemetryEnabled) {
+              startTelemetryTimer();
+            } else {
+              stopTelemetryTimer();
+            }
+            break;
+          default:
+            break;
+        }
+      }
+
+      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === "function") {
+        window.chrome.webview.addEventListener("message", (event) => {
+          handleHostMessage(event.data);
+        });
+      }
+
+      window.addEventListener("resize", () => {
+        resizeCanvases();
+      });
+
+      // Boot default aurora immediately so there is never a black flash before IPC arrives.
+      resizeCanvases();
+      renderShader(0);
+      startLoop();
+      startColorTimer();
+      sendToHost({ type: "ready", monitor_id: monitorId });
+    })();
+  </script>
+</body>
+</html>
