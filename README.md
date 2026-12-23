@@ -119,7 +119,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-Run `node scripts/check-ui.mjs` for DOM IDs, renderer syntax and English/Turkish key checks. Run `./installer/build.ps1` after a release build to create the optional MSI. The script fetches a checksum-pinned portable WiX compiler into `target`. The release workflow builds all three platforms, uploads CI artifacts and publishes only on version tags.
+Run `node scripts/check-ui.mjs` for DOM IDs, renderer syntax and English/Turkish key checks. Run `./installer/build.ps1` after a release build to create the optional MSI. The script fetches a checksum-pinned portable WiX compiler into `target`. Version tags publish Windows and Linux builds. The macOS preview is on hold and can only be built for testing by selecting the macOS option in a manual workflow run.
 
 The UI interaction tests use a development-only DOM simulator. To run them without adding any runtime dependencies, use
 
