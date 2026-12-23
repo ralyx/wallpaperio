@@ -73,7 +73,7 @@ jobs:
           path: target/Wallpaperio-Linux-x64.tar.gz
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: bash platforms/macos/build.sh
