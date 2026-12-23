@@ -74,34 +74,16 @@ pub fn parse_release_json(current_version: &str, body: &str) -> Result<UpdateChe
         .unwrap_or("")
         .to_string();
 
-    let mut preferred_download: Option<String> = None;
-    let mut fallback_exe_download: Option<String> = None;
-
-    if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
-        for asset in assets {
-            let name = asset
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let dl_url = asset
-                .get("browser_download_url")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            if let Some(url) = dl_url {
-                if name.ends_with(".exe") {
-                    if name.contains("wallpaperio.exe") {
-                        preferred_download = Some(url.to_string());
-                        break;
-                    }
-                    if fallback_exe_download.is_none() {
-                        fallback_exe_download = Some(url.to_string());
-                    }
-                }
-            }
-        }
-    }
+    // An installer or a different platform build must never replace the running exe.
+    let expected = format!("{GITHUB_RELEASES_URL}/download/{tag_name}/wallpaperio.exe");
+    let has_asset = |name: &str, url: &str| {
+        json["assets"].as_array().is_some_and(|assets| {
+            assets.iter().any(|asset| asset["name"] == name && asset["browser_download_url"] == url)
+        })
+    };
+    let portable = validate_release_download_url(&expected).is_ok()
+        && has_asset("wallpaperio.exe", &expected)
+        && has_asset("wallpaperio.exe.sha256", &format!("{expected}.sha256"));
 
     let update_available = is_newer_version(current_version, &tag_name);
 
@@ -110,7 +92,7 @@ pub fn parse_release_json(current_version: &str, body: &str) -> Result<UpdateChe
         latest_version: Some(tag_name),
         update_available,
         release_url,
-        download_url: preferred_download.or(fallback_exe_download),
+        download_url: portable.then_some(expected),
         release_notes,
         error: None,
     })
@@ -135,6 +117,7 @@ pub fn check_latest_release() -> UpdateCheckResult {
     let mut cmd = Command::new("curl.exe");
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.args([
+        "-q",
         "-sS",
         "--max-time",
         "15",
@@ -192,21 +175,39 @@ pub fn check_latest_release() -> UpdateCheckResult {
 }
 
 pub fn validate_release_download_url(url: &str) -> Result<()> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err(anyhow!("Download URL cannot be empty."));
+    let tag = url.strip_prefix("https://github.com/ralyx/wallpaperio/releases/download/")
+        .and_then(|path| path.strip_suffix("/wallpaperio.exe"))
+        .ok_or_else(|| anyhow!("Expected an official portable release URL."))?;
+    if !tag.starts_with('v') || parse_semver(tag).is_none()
+        || !tag[1..].bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return Err(anyhow!("Invalid release tag."));
     }
-    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(anyhow!(
-            "Download URL contains invalid whitespace or control characters."
-        ));
+    Ok(())
+}
+
+fn parse_checksum(text: &str) -> Result<&str> {
+    let mut fields = text.split_whitespace();
+    let hash = fields.next().unwrap_or_default();
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        || fields.next() != Some("wallpaperio.exe") || fields.next().is_some() {
+        return Err(anyhow!("Invalid release checksum file."));
     }
-    let allowed = trimmed.starts_with("https://github.com/ralyx/wallpaperio/")
-        || trimmed.starts_with("https://objects.githubusercontent.com/");
-    if !allowed {
-        return Err(anyhow!(
-            "Untrusted update download URL host. Only official GitHub release URLs are allowed."
-        ));
+    Ok(hash)
+}
+
+fn verify_checksum(path: &Path, url: &str) -> Result<()> {
+    let result = Command::new("curl.exe").creation_flags(CREATE_NO_WINDOW)
+        .args(["-q", "-fsSL", "--proto", "=https", "--max-time", "30", "--max-filesize", "1024"])
+        .arg(format!("{url}.sha256")).output()?;
+    if !result.status.success() { return Err(anyhow!("Could not download release checksum.")); }
+    let expected = parse_checksum(std::str::from_utf8(&result.stdout)?)?;
+    let actual = Command::new("powershell.exe").creation_flags(CREATE_NO_WINDOW)
+        .env("WALLPAPERIO_STAGED", path)
+        .args(["-NoProfile", "-NonInteractive", "-Command",
+            "(Get-FileHash -LiteralPath $env:WALLPAPERIO_STAGED -Algorithm SHA256).Hash"])
+        .output()?;
+    if !actual.status.success() || !String::from_utf8_lossy(&actual.stdout).trim().eq_ignore_ascii_case(expected) {
+        return Err(anyhow!("Release SHA256 verification failed."));
     }
     Ok(())
 }
@@ -227,6 +228,7 @@ pub fn download_and_stage_update(download_url: &str) -> Result<PathBuf> {
     let mut cmd = Command::new("curl.exe");
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.args([
+        "-q", "--proto", "=https",
         "-sSL",
         "-f",
         "--max-time",
@@ -277,6 +279,11 @@ pub fn download_and_stage_update(download_url: &str) -> Result<PathBuf> {
         ));
     }
 
+    if let Err(error) = verify_checksum(&staged_path, download_url) {
+        let _ = fs::remove_file(&staged_path);
+        return Err(error);
+    }
+
     info!(
         "Downloaded and verified update ({} bytes) at {}",
         meta.len(),
@@ -299,7 +306,7 @@ pub fn spawn_self_replace_and_relaunch(staged_path: &Path) -> Result<()> {
 
     let current_exe = std::env::current_exe()?;
     let pid = std::process::id();
-    let script_path = std::env::temp_dir().join("wallpaperio_apply_update.ps1");
+    let script_path = std::env::temp_dir().join(format!("wallpaperio_apply_{pid}.ps1"));
 
     let staged_ps = escape_ps_single_quoted(&staged_path.to_string_lossy());
     let target_ps = escape_ps_single_quoted(&current_exe.to_string_lossy());
@@ -337,7 +344,8 @@ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 "#
     );
 
-    fs::write(&script_path, script)
+    // Windows PowerShell needs the BOM for non-ASCII installation paths.
+    fs::write(&script_path, format!("\u{feff}{script}"))
         .map_err(|e| anyhow!("Failed to write update helper script: {e}"))?;
 
     let mut cmd = Command::new("powershell.exe");
@@ -388,6 +396,10 @@ mod tests {
             "body": "### Highlights\n- Faster playback",
             "assets": [
                 {
+                    "name": "wallpaperio.exe.sha256",
+                    "browser_download_url": "https://github.com/ralyx/wallpaperio/releases/download/v0.2.0/wallpaperio.exe.sha256"
+                },
+                {
                     "name": "checksums.txt",
                     "browser_download_url": "https://github.com/ralyx/wallpaperio/releases/download/v0.2.0/checksums.txt"
                 },
@@ -423,6 +435,23 @@ mod tests {
     }
 
     #[test]
+    fn ignores_installers_and_requires_portable_checksum() {
+        for name in ["setup.exe", "wallpaperio.exe", "fake-wallpaperio.exe"] {
+            let release = serde_json::json!({
+                "tag_name":"v1.2.0", "assets":[{
+                    "name":name, "browser_download_url":format!("{GITHUB_RELEASES_URL}/download/v1.2.0/{name}")
+                }]
+            });
+            let result = parse_release_json("0.1.0", &release.to_string()).unwrap();
+            assert!(result.update_available && result.download_url.is_none());
+        }
+        let hash = "ab".repeat(32);
+        assert_eq!(parse_checksum(&format!("{hash}  wallpaperio.exe")).unwrap(), hash);
+        assert!(parse_checksum(&format!("{hash}  setup.exe")).is_err());
+        assert!(parse_checksum("bad  wallpaperio.exe").is_err());
+    }
+
+    #[test]
     fn test_validate_release_download_url() {
         assert!(validate_release_download_url(
             "https://github.com/ralyx/wallpaperio/releases/download/v0.2.0/wallpaperio.exe"
@@ -431,7 +460,7 @@ mod tests {
         assert!(validate_release_download_url(
             "https://objects.githubusercontent.com/github-production-release-asset-2e65be/12345"
         )
-        .is_ok());
+        .is_err());
         assert!(validate_release_download_url(
             "http://github.com/ralyx/wallpaperio/releases/download/v0.2.0/wallpaperio.exe"
         )

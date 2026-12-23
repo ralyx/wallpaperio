@@ -32,11 +32,11 @@ if (-not $VcVars) {
 Push-Location $ProjectDir
 try {
     if ($Test) {
-        cmd /c "`"$VcVars`" && cargo test"
+        cmd /c "`"$VcVars`" && cargo test --locked"
     } elseif ($DebugBuild) {
-        cmd /c "`"$VcVars`" && cargo build"
+        cmd /c "`"$VcVars`" && cargo build --locked"
     } else {
-        cmd /c "`"$VcVars`" && cargo build --release"
+        cmd /c "`"$VcVars`" && cargo build --release --locked"
     }
     if ($LASTEXITCODE -ne 0) {
         throw "Build command failed with exit code $LASTEXITCODE"

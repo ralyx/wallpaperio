@@ -171,6 +171,8 @@ pub struct DiagnosticsSnapshot {
     pub github_repo_url: String,
     #[serde(default)]
     pub feedback_direct_configured: bool,
+    #[serde(default)]
+    pub feedback_uploads: bool,
 }
 
 /// Messages sent from the Control Panel UI (app.js) -> Rust backend.
@@ -186,6 +188,13 @@ pub enum UiCommand {
     },
     RemoveWallpaper {
         id: String,
+    },
+    SetPlaylist {
+        target_monitor_id: String,
+        playlist: crate::playlist::Playlist,
+    },
+    NextWallpaper {
+        target_monitor_id: String,
     },
     AssignWallpaper {
         target_monitor_id: String,

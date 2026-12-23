@@ -15,12 +15,24 @@ pub const GITHUB_REPO: &str = "wallpaperio";
 pub const GITHUB_REPO_URL: &str = "https://github.com/ralyx/wallpaperio";
 pub const GITHUB_NEW_ISSUE_URL: &str = "https://github.com/ralyx/wallpaperio/issues/new";
 
-/// Optional endpoint for direct in-app feedback submission.
-///
-/// Configure this with a FormSubmit AJAX URL (`https://formsubmit.co/ajax/<token>`)
-/// or a Formspree endpoint (`https://formspree.io/f/<id>`).
-/// Intentionally left empty so no personal email address is hardcoded in the public repository.
-pub const FEEDBACK_FORM_ENDPOINT: &str = "";
+// Public submission URL, never an account credential. Set an empty override
+// for GitHub-only builds. File uploads require a compatible provider plan.
+pub const FEEDBACK_FORM_ENDPOINT: &str = match option_env!("FEEDBACK_FORM_ENDPOINT") {
+    Some(endpoint) => endpoint,
+    None => "https://formspree.io/f/xyejbpjy",
+};
+
+pub fn uploads_enabled() -> bool {
+    matches!(option_env!("FEEDBACK_UPLOADS"), Some("1"))
+}
+
+fn submission_accepted(response: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(response) else { return false };
+    let Some((body, code)) = text.rsplit_once('\n') else { return false };
+    if !matches!(code.parse::<u16>(), Ok(200..=299)) { return false; }
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(body) else { return false };
+    json["ok"] == true || json["success"] == true || json["success"] == "true"
+}
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
@@ -277,7 +289,7 @@ pub fn send_direct_feedback(
     attachment_path: Option<&str>,
     attach_latest_crash: bool,
 ) -> DirectFeedbackOutcome {
-    let valid_email = match validate_email_address(email) {
+    let valid_email = match (!email.trim().is_empty()).then(|| validate_email_address(email)).transpose() {
         Ok(e) => e,
         Err(e) => {
             return DirectFeedbackOutcome {
@@ -318,6 +330,13 @@ pub fn send_direct_feedback(
         };
     }
 
+    if (attachment_path.is_some() || attach_latest_crash) && !uploads_enabled() {
+        return DirectFeedbackOutcome {
+            ok: false, needs_setup: false,
+            message: "File uploads are disabled in this build.".to_owned(),
+        };
+    }
+
     let mut user_attachment: Option<PathBuf> = None;
     if let Some(raw_path) = attachment_path.map(str::trim).filter(|s| !s.is_empty()) {
         match validate_attachment_file(Path::new(raw_path), "Attachment") {
@@ -351,13 +370,14 @@ pub fn send_direct_feedback(
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
     let clean_category = category.trim();
     let label = category_to_github_label(clean_category);
-    let subject = format!("[Wallpaperio {version}] {label} feedback");
 
     let mut cmd = Command::new("curl.exe");
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.args([
+        "-q",
         "-sS",
-        "-f",
+        "-w",
+        "\n%{http_code}",
         "--max-time",
         "30",
         "-X",
@@ -367,8 +387,9 @@ pub fn send_direct_feedback(
     ]);
 
     // Use --form-string for all text fields so leading '@' or '<' never trigger curl file reads.
-    cmd.arg("--form-string").arg(format!("email={valid_email}"));
-    cmd.arg("--form-string").arg(format!("_subject={subject}"));
+    if let Some(email) = valid_email {
+        cmd.arg("--form-string").arg(format!("email={email}"));
+    }
     cmd.arg("--form-string").arg(format!("category={label}"));
     cmd.arg("--form-string").arg(format!("message={msg_trimmed}"));
     cmd.arg("--form-string").arg(format!("version={version}"));
@@ -388,7 +409,7 @@ pub fn send_direct_feedback(
     cmd.arg(endpoint);
 
     match cmd.output() {
-        Ok(output) if output.status.success() => {
+        Ok(output) if output.status.success() && submission_accepted(&output.stdout) => {
             info!("Direct feedback sent successfully");
             DirectFeedbackOutcome {
                 ok: true,
@@ -399,7 +420,9 @@ pub fn send_direct_feedback(
         Ok(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
             let detail = if stderr.is_empty() {
-                format!("HTTP/curl exit code {:?}", output.status.code())
+                let response = String::from_utf8_lossy(&output.stdout);
+                let code = response.rsplit_once('\n').map_or("unknown", |(_, c)| c);
+                format!("Form did not confirm submission (HTTP {code}).")
             } else {
                 stderr
             };
@@ -465,17 +488,19 @@ mod tests {
     }
 
     #[test]
-    fn test_direct_feedback_unconfigured_returns_needs_setup() {
-        let outcome = send_direct_feedback(
-            "user@example.com",
-            "bug",
-            "Something broke",
-            Some("diag"),
-            None,
-            false,
-        );
-        assert!(!outcome.ok);
-        assert!(outcome.needs_setup);
-        assert!(outcome.message.contains("not configured"));
+    fn requires_provider_confirmation_and_http_success() {
+        assert!(submission_accepted(b"{\"ok\":true}\n200"));
+        assert!(submission_accepted(b"{\"success\":\"true\"}\n201"));
+        assert!(!submission_accepted(b"{\"ok\":false}\n200"));
+        assert!(!submission_accepted(b"{\"ok\":true}\n429"));
+        assert!(!submission_accepted(b"<html>captcha</html>\n200"));
+    }
+
+    #[test]
+    fn feedback_validation_stops_before_network_io() {
+        let result = send_direct_feedback("", "bug", "  ", None, None, false);
+        assert!(!result.ok && result.message.contains("message"));
+        let result = send_direct_feedback("invalid", "bug", "Valid", None, None, false);
+        assert!(!result.ok && result.message.contains("email"));
     }
 }

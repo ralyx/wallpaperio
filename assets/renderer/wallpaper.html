@@ -1193,7 +1193,33 @@
         }
       }
 
+      // Retain just one outgoing frame while the next decoder buffers.
+      let outgoingFrame = null;
+      function prepareTransition(nextKind) {
+        outgoingFrame?.remove();
+        outgoingFrame = null;
+        if (state.kind !== "video" || nextKind !== "video" || state.paused ||
+            mediaVideo.readyState < 2 || !mediaVideo.videoWidth) return;
+        const frame = document.createElement("canvas");
+        const scale = Math.min(1, 1920 / mediaVideo.videoWidth);
+        frame.width = Math.round(mediaVideo.videoWidth * scale);
+        frame.height = Math.round(mediaVideo.videoHeight * scale);
+        frame.className = "layer";
+        frame.style.background = "#000";
+        frame.style.pointerEvents = "none";
+        applyFit(frame, state.fit);
+        try {
+          frame.getContext("2d").drawImage(mediaVideo, 0, 0, frame.width, frame.height);
+        } catch (_) { return; }
+        outgoingFrame = frame;
+        mediaVideo.parentElement.append(frame);
+        setTimeout(() => {
+          if (outgoingFrame === frame) { frame.remove(); outgoingFrame = null; }
+        }, 5000);
+      }
+
       function loadWallpaper(msg) {
+        prepareTransition(msg.kind);
         state.loadGeneration += 1;
         const gen = state.loadGeneration;
 
@@ -1440,6 +1466,14 @@
         applySpeed();
         applyAudio();
         if (isThrottledVideoCanvas()) drawVideoToCanvas();
+        if (outgoingFrame) {
+          const frame = outgoingFrame;
+          frame.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, easing: "ease-in-out", fill: "forwards" })
+            .onfinish = () => {
+              frame.remove();
+              if (outgoingFrame === frame) outgoingFrame = null;
+            };
+        }
       });
 
       mediaVideo.addEventListener("playing", () => {

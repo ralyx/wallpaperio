@@ -1,6 +1,6 @@
 [package]
 name = "wallpaperio"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Native Windows moving wallpaper engine with multi-monitor support, Game Mode, Color Sync, thumbnails, and live telemetry."
 authors = ["Wallpaperio"]

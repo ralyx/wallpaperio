@@ -2476,3 +2476,33 @@ body.ui-hidden .preview-liquid-plasma {
     transition-duration: 0.01ms !important;
   }
 }
+
+[hidden] { display: none !important; }
+
+.update-banner, .playlist-controls, #playlist-items li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.update-banner {
+  max-width: 1160px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  padding: 12px 18px;
+  margin-bottom: 18px;
+  color: var(--accent-strong);
+}
+.update-banner strong, #playlist-items .truncate { flex: 1; min-width: 0; }
+.playlist-controls { flex-wrap: wrap; color: var(--text-secondary); }
+#playlist-picker { flex: 1; min-width: 140px; width: 0; }
+#playlist-interval { width: auto; }
+#playlist-items { max-height: 190px; overflow-y: auto; }
+#playlist-items li {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 8px;
+  color: var(--text-secondary);
+}
+#playlist-items [aria-current] { color: var(--accent-strong); font-weight: 600; }
+#playlist-items .btn { min-width: 32px; padding: 4px 8px; }

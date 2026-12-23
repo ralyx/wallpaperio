@@ -480,6 +480,8 @@ pub struct AppConfig {
     pub monitor_layout_mode: MonitorLayoutMode,
     #[serde(default)]
     pub monitor_assignments: HashMap<String, MonitorWallpaperConfig>,
+    #[serde(default)]
+    pub playlists: HashMap<String, crate::playlist::Playlist>,
     #[serde(default = "default_library")]
     pub library: Vec<WallpaperItem>,
     #[serde(default)]
@@ -499,6 +501,7 @@ impl Default for AppConfig {
             general: GeneralConfig::default(),
             monitor_layout_mode: MonitorLayoutMode::PerMonitor,
             monitor_assignments,
+            playlists: HashMap::new(),
             library: default_library(),
             performance: PerformanceConfig::default(),
             game_mode: GameModeConfig::default(),
@@ -744,6 +747,11 @@ impl AppConfig {
                 self.library.push(item);
             }
         }
+        let valid = self.library.iter().map(|w| w.id.as_str()).collect();
+        self.playlists.retain(|_, p| {
+            p.sanitize(&valid);
+            !p.ids.is_empty()
+        });
         self.general.language = if self.general.language.trim().to_ascii_lowercase().starts_with("tr")
         {
             "tr".to_string()

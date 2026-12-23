@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Wallpaperio" Language="1033" Version="$(var.Version)"
+           Manufacturer="Wallpaperio" UpgradeCode="F98B5B88-FBD4-4BA4-8834-4CBB321CB12A">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Wallpaperio is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Wallpaperio" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <!-- Only the interactive Finish button launches the installed file. -->
+    <CustomAction Id="LaunchWallpaperio" FileKey="AppExe" ExeCommand="--show"
+                  Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction"
+               Value="LaunchWallpaperio" Order="1">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
+    </UI>
+    <Property Id="ARPCOMMENTS" Value="Live wallpapers for Windows" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/ralyx/wallpaperio" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+          <Directory Id="INSTALLFOLDER" Name="WallpaperioApp">
+            <Component Id="App" Guid="DAB9E766-656F-4C22-BEFA-C1A9ECE59D07" Win64="yes">
+              <File Id="AppExe" Source="$(var.Binary)" Name="wallpaperio.exe" />
+              <Shortcut Id="StartMenuLink" Directory="ProgramMenuFolder" Name="Wallpaperio"
+                        Target="[#AppExe]" Arguments="--show" WorkingDirectory="INSTALLFOLDER" Advertise="no" />
+              <Shortcut Id="CompactMenuLink" Directory="ProgramMenuFolder" Name="Wallpaperio Compact"
+                        Target="[#AppExe]" Arguments="--compact" WorkingDirectory="INSTALLFOLDER" Advertise="no" />
+              <RegistryValue Root="HKCU" Key="Software\Wallpaperio" Name="InstalledVersion"
+                             Type="string" Value="$(var.Version)" KeyPath="yes" />
+              <RemoveFolder Id="RemoveAppFolder" On="uninstall" />
+            </Component>
+          </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Main" Title="Wallpaperio" Level="1">
+      <ComponentRef Id="App" />
+    </Feature>
+  </Product>
+</Wix>

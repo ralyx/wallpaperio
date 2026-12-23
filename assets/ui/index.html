@@ -82,7 +82,7 @@
           </svg>
           <span class="nav-label" data-i18n="nav.feedback">Send Feedback</span>
         </button>
-        <div class="sidebar-version" id="sidebar-version">v0.2.1</div>
+        <div class="sidebar-version" id="sidebar-version">v0.2.2</div>
       </div>
     </aside>
 
@@ -115,6 +115,11 @@
       </header>
 
       <main class="content" id="content-scroll">
+        <aside id="update-banner" class="update-banner" hidden aria-live="polite">
+          <strong id="banner-version"></strong>
+          <button type="button" class="btn btn-sm btn-accent" id="banner-review" data-i18n="upd.review">Review update</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="banner-dismiss" data-i18n="upd.later">Later</button>
+        </aside>
         <!-- TAB 1: LIBRARY -->
         <section id="tab-library" class="tab-panel active" role="tabpanel" aria-label="Library" data-i18n-aria-label="nav.library">
           <!-- Multi-Monitor Map & Layout -->
@@ -188,6 +193,29 @@
               <button type="button" class="btn btn-sm btn-accent" id="btn-unmute-master" data-i18n="lib.unmute_master">Unmute Master</button>
             </div>
           </div>
+
+          <section class="card playlist" aria-labelledby="playlist-title">
+            <div class="card-header">
+              <div>
+                <h2 id="playlist-title" data-i18n="pl.title">Playlist</h2>
+                <p class="card-desc" id="playlist-summary"></p>
+              </div>
+              <div class="btn-row wrap">
+                <label class="toggle-row compact">
+                  <span data-i18n="pl.rotate">Auto-rotate</span>
+                  <input class="switch" type="checkbox" id="playlist-enabled" />
+                </label>
+                <button type="button" class="btn btn-sm btn-secondary" id="playlist-next" data-i18n="pl.next">Next</button>
+              </div>
+            </div>
+            <div class="playlist-controls">
+              <select class="select" id="playlist-picker" aria-label="Choose wallpaper" data-i18n-aria-label="pl.pick"></select>
+              <button type="button" class="btn btn-sm btn-primary" id="playlist-add" data-i18n="pl.add">Add to playlist</button>
+              <label for="playlist-interval" data-i18n="pl.every">Change every</label>
+              <select class="select" id="playlist-interval"></select>
+            </div>
+            <ol id="playlist-items"></ol>
+          </section>
 
           <!-- Add Sources Toolbar -->
           <div class="card add-bar-card">
@@ -791,7 +819,7 @@
               <div>
                 <div class="feedback-title-row">
                   <h2 data-i18n="upd.title">Updates &amp; GitHub</h2>
-                  <span class="val-pill" id="upd-current-version">v0.2.1</span>
+                  <span class="val-pill" id="upd-current-version">v0.2.2</span>
                 </div>
                 <p class="card-desc" id="upd-status-text">Check GitHub Releases for newer versions.</p>
               </div>
@@ -830,7 +858,7 @@
     <div class="fb-mode-bar">
       <div class="segmented" role="group" aria-label="Feedback method" data-i18n-aria-label="aria.fb_method" id="fb-mode-group">
         <button type="button" class="seg-btn active" data-mode="github" data-i18n="fb.mode_github">GitHub Issue</button>
-        <button type="button" class="seg-btn" data-mode="email" data-i18n="fb.mode_email">Direct Email</button>
+        <button type="button" class="seg-btn" data-mode="email" data-i18n="fb.mode_email">Direct feedback</button>
       </div>
     </div>
     <div class="field">
@@ -843,6 +871,7 @@
       </div>
     </div>
     <div id="fb-github-fields">
+      <p class="card-desc" data-i18n="fb.public">GitHub issues are public. Review the draft before posting.</p>
       <div class="field">
         <label for="fb-title" data-i18n="fb.title_label">Title</label>
         <input type="text" id="fb-title" class="input" placeholder="Short summary (e.g. Second monitor video stutters)" data-i18n-placeholder="fb.title_ph" />
@@ -853,7 +882,7 @@
         <label for="fb-email"><span data-i18n="fb.email_label">Your Email</span> <span class="hint-inline" data-i18n="fb.email_opt">(optional for reply)</span></label>
         <input type="email" id="fb-email" class="input" placeholder="you@example.com" data-i18n-placeholder="fb.email_ph" />
       </div>
-      <div class="field">
+      <div class="field" id="fb-upload-fields" hidden>
         <label><span data-i18n="fb.attachment">Attachment</span> <span class="hint-inline" data-i18n="common.optional">(optional)</span></label>
         <div class="fb-attach-row">
           <button type="button" class="btn btn-sm btn-secondary" id="btn-fb-pick-file" data-i18n="fb.attach_btn">Attach File</button>
@@ -869,14 +898,15 @@
           <span class="toggle-title" data-i18n="fb.attach_crash">Attach latest crash log file</span>
         </div>
       </label>
+      <p class="card-desc" data-i18n="fb.notice">Your report goes to the Wallpaperio team through Formspree.</p>
       <div class="fb-status-msg" id="fb-direct-status" role="status" aria-live="polite" hidden></div>
     </div>
     <div class="field">
       <label for="fb-message" data-i18n="fb.message">Message</label>
-      <textarea id="fb-message" class="textarea" rows="4" placeholder="Share a bug, idea, or anything that could feel smoother…" data-i18n-placeholder="fb.message_ph"></textarea>
+      <textarea id="fb-message" maxlength="6000" class="textarea" rows="4" placeholder="Share a bug, idea, or anything that could feel smoother…" data-i18n-placeholder="fb.message_ph"></textarea>
     </div>
     <label class="check-row fb-diag-check">
-      <input type="checkbox" id="fb-include-diag" class="checkbox" checked />
+      <input type="checkbox" id="fb-include-diag" class="checkbox" />
       <div>
         <span class="toggle-title" data-i18n="fb.include_diag">Include system diagnostics (monitors, RAM, desktop mode)</span>
       </div>

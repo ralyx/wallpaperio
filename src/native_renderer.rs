@@ -23,7 +23,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BUFFER_DESC, D3D11_COMPARISON_NEVER, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
     D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_SAMPLER_DESC,
     D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP,
-    D3D11_USAGE_DEFAULT, D3D11_VIEWPORT,
+    D3D11_USAGE_DEFAULT, D3D11_VIEWPORT, ID3D11BlendState, D3D11_BLEND_DESC,
+    D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_INV_BLEND_FACTOR, D3D11_BLEND_OP_ADD,
+    D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BIND_RENDER_TARGET, D3D11_COLOR_WRITE_ENABLE_ALL,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -333,9 +335,16 @@ fn file_path_to_mf_url(source_path: &str) -> String {
     }
 
     let mut encoded = String::with_capacity(normalized.len() + 16);
-    for &b in normalized.as_bytes() {
+    // IMFMediaEngine receives a wide BSTR. UTF-8 percent escapes for non-ASCII
+    // names are interpreted as legacy code-page bytes on Windows.
+    for ch in normalized.chars() {
+        if !ch.is_ascii() {
+            encoded.push(ch);
+            continue;
+        }
+        let b = ch as u8;
         let needs_encode = b <= 0x20
-            || b >= 0x7F
+            || b == 0x7F
             || matches!(b, b'%' | b'#' | b'?' | b'[' | b']' | b'{' | b'}' | b'"' | b'<' | b'>');
         if needs_encode {
             encoded.push_str(&format!("%{b:02X}"));
@@ -359,9 +368,6 @@ enum EngineCmd {
         hwnd_raw: isize,
         width: u32,
         height: u32,
-    },
-    RemoveSurface {
-        monitor_id: String,
     },
     RemoveSurfaceSync {
         monitor_id: String,
@@ -443,6 +449,7 @@ struct SurfaceState {
     dirty: bool,
     loaded: bool,
     // Video (Media Foundation)
+    transition: Option<VideoTransition>,
     media_engine: Option<IMFMediaEngine>,
     media_notify: Option<Arc<MediaNotifyState>>,
     fallback_emitted: bool,
@@ -580,12 +587,6 @@ impl NativeEngine {
             hwnd_raw: hwnd.0 as isize,
             width,
             height,
-        });
-    }
-
-    pub fn remove_surface(&self, monitor_id: &str) {
-        let _ = self.tx.send(EngineCmd::RemoveSurface {
-            monitor_id: monitor_id.to_string(),
         });
     }
 
@@ -1235,13 +1236,68 @@ fn render_fullscreen_shader(
     }
 }
 
+// Snapshot once at handoff. No second decoder or per-frame copy in steady state.
+struct VideoTransition {
+    frame: ID3D11ShaderResourceView,
+    blend: ID3D11BlendState,
+    started: Option<Instant>,
+}
+
+fn snapshot_video(d3d: &D3DContext, surf: &SurfaceState) -> Option<VideoTransition> {
+    if surf.paused || !surf.video_first_frame_rendered { return None; }
+    let engine = surf.media_engine.as_ref()?;
+    let rects = compute_fit_rects(surf.video_w.max(1), surf.video_h.max(1),
+        surf.buf_w, surf.buf_h, surf.fit);
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: surf.buf_w, Height: surf.buf_h, MipLevels: 1, ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+        ..Default::default()
+    };
+    let mut blend_desc = D3D11_BLEND_DESC::default();
+    let target = &mut blend_desc.RenderTarget[0];
+    target.BlendEnable = true.into();
+    target.SrcBlend = D3D11_BLEND_BLEND_FACTOR;
+    target.DestBlend = D3D11_BLEND_INV_BLEND_FACTOR;
+    target.BlendOp = D3D11_BLEND_OP_ADD;
+    target.SrcBlendAlpha = D3D11_BLEND_ONE;
+    target.DestBlendAlpha = D3D11_BLEND_ZERO;
+    target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
+    unsafe {
+        let (mut texture, mut frame, mut blend) = (None, None, None);
+        d3d.device.CreateTexture2D(&desc, None, Some(&mut texture)).ok()?;
+        let texture = texture?;
+        let black = MFARGB { rgbAlpha: 255, ..Default::default() };
+        engine.TransferVideoFrame(&texture, Some(&rects.src_norm), &rects.dst_px, Some(&black)).ok()?;
+        d3d.device.CreateShaderResourceView(&texture, None, Some(&mut frame)).ok()?;
+        d3d.device.CreateBlendState(&blend_desc, Some(&mut blend)).ok()?;
+        Some(VideoTransition { frame: frame?, blend: blend?, started: None })
+    }
+}
+
+fn outgoing_opacity(elapsed: Duration) -> f32 {
+    let t = (elapsed.as_secs_f32() / 0.45).min(1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+// The projected Result<i64> maps S_FALSE (no new frame) to Ok(0), which
+// makes a 24 fps source perform redundant transfers at the display rate.
+fn has_video_frame(engine: &IMFMediaEngine) -> bool {
+    let mut pts = 0;
+    unsafe {
+        (Interface::vtable(engine).OnVideoStreamTick)(Interface::as_raw(engine), &mut pts)
+            == windows::Win32::Foundation::S_OK
+    }
+}
+
 fn render_video_frame(d3d: &D3DContext, surf: &mut SurfaceState) -> bool {
     let (Some(ref engine), Some(ref sc)) = (&surf.media_engine, &surf.swap_chain) else {
         return false;
     };
     unsafe {
-        let tick = engine.OnVideoStreamTick();
-        let has_new_frame = matches!(tick, Ok(pts) if pts >= 0);
+        let has_new_frame = has_video_frame(engine);
         let force_redraw = (surf.dirty && surf.video_first_frame_rendered)
             || (!surf.video_first_frame_rendered && surf.video_frame_hint);
         if !has_new_frame && !force_redraw {
@@ -1274,7 +1330,22 @@ fn render_video_frame(d3d: &D3DContext, surf: &mut SurfaceState) -> bool {
         };
         match engine.TransferVideoFrame(&back_buf, Some(&rects.src_norm), &rects.dst_px, Some(&black)) {
             Ok(()) => {
-                let _ = sc.Present(0, DXGI_PRESENT(0));
+                let alpha = surf.transition.as_mut().map_or(0.0, |fade| {
+                    outgoing_opacity(fade.started.get_or_insert_with(Instant::now).elapsed())
+                });
+                if let Some(fade) = surf.transition.as_ref().filter(|_| alpha > 0.0) {
+                    d3d.context.OMSetBlendState(&fade.blend, Some(&[alpha; 4]), u32::MAX);
+                    let params = ShaderParams {
+                        time_res_scale: [0.0, surf.buf_w as f32, surf.buf_h as f32, 0.0],
+                        uv_rect: [1.0, 1.0, 0.0, 0.0],
+                    };
+                    // The fullscreen pass presents the blended back buffer.
+                    render_fullscreen_shader(d3d, surf, &d3d.shaders.ps_image, &params, Some(&fade.frame));
+                    d3d.context.OMSetBlendState(None, None, u32::MAX);
+                } else {
+                    surf.transition = None;
+                    let _ = sc.Present(0, DXGI_PRESENT(0));
+                }
                 surf.dirty = false;
                 surf.video_first_frame_rendered = true;
                 surf.video_transfer_failures = 0;
@@ -1294,9 +1365,7 @@ fn render_video_frame(d3d: &D3DContext, surf: &mut SurfaceState) -> bool {
                     );
                 }
                 surf.last_transfer_error = Some(msg);
-                if !surf.video_first_frame_rendered {
-                    surf.dirty = false;
-                }
+                surf.dirty = false;
             }
         }
     }
@@ -1309,6 +1378,9 @@ fn apply_load(
     spec: NativeLoadSpec,
     on_event: &impl Fn(NativeEvent),
 ) {
+    surf.transition = if spec.kind == WallpaperKind::Video && surf.source != spec.source {
+        snapshot_video(d3d, surf)
+    } else { None };
     surf.release_media();
     surf.release_image();
     surf.loaded = true;
@@ -1365,7 +1437,7 @@ fn apply_load(
             }
         },
         WallpaperKind::Video => {
-            clear_surface_dark(d3d, surf);
+            // Keep the last presented frame visible until decoding succeeds.
             surf.dirty = false;
             match create_media_engine(
                 d3d,
@@ -1393,6 +1465,68 @@ fn apply_load(
         }
         _ => {}
     }
+}
+
+fn new_surface(
+    d3d: &D3DContext,
+    monitor_id: &str,
+    hwnd: HWND,
+    width: u32,
+    height: u32,
+) -> SurfaceState {
+    let (buf_w, buf_h) = scaled_buffer_size(width, height, 100);
+    let (sc, rtv) = match create_swap_chain(d3d, hwnd, buf_w, buf_h) {
+        Ok((s, r)) => (Some(s), Some(r)),
+        Err(e) => {
+            warn!(monitor = %monitor_id, error = %e, "Swapchain creation failed");
+            (None, None)
+        }
+    };
+    let now = Instant::now();
+    let surf = SurfaceState {
+        monitor_id: monitor_id.to_owned(),
+        hwnd,
+        win_w: width.max(16),
+        win_h: height.max(16),
+        buf_w,
+        buf_h,
+        swap_chain: sc,
+        rtv,
+        kind: WallpaperKind::Builtin,
+        builtin: BuiltinShaderKind::Aurora,
+        source: String::new(),
+        fit: FitMode::Cover,
+        speed: 1.0,
+        muted: false,
+        volume: 70,
+        ken_burns: true,
+        fps_cap: 30,
+        resolution_scale: 100,
+        paused: false,
+        sim_time: 0.0,
+        last_frame_at: now,
+        next_frame_at: now,
+        dirty: false,
+        loaded: false,
+        transition: None,
+        media_engine: None,
+        media_notify: None,
+        fallback_emitted: false,
+        video_w: 0,
+        video_h: 0,
+        video_load_started: now,
+        video_first_frame_rendered: false,
+        video_frame_hint: false,
+        video_transfer_failures: 0,
+        last_transfer_error: None,
+        image_srv: None,
+        image_w: 0,
+        image_h: 0,
+        tel_frames: 0,
+        tel_last_ts: now,
+    };
+    clear_surface_dark(d3d, &surf);
+    surf
 }
 
 fn render_thread_main<F>(
@@ -1432,7 +1566,7 @@ fn render_thread_main<F>(
         let now = Instant::now();
         let mut wait_dur = Duration::from_millis(60);
         for surf in surfaces.values() {
-            if !surf.loaded || surf.swap_chain.is_none() {
+            if !surf.loaded || surf.fallback_emitted || surf.swap_chain.is_none() {
                 continue;
             }
             let wants_immediate_dirty =
@@ -1476,61 +1610,8 @@ fn render_thread_main<F>(
                     height,
                 } => {
                     let hwnd = HWND(hwnd_raw as *mut _);
-                    let (buf_w, buf_h) = scaled_buffer_size(width, height, 100);
-                    let (sc, rtv) = match create_swap_chain(&d3d, hwnd, buf_w, buf_h) {
-                        Ok((s, r)) => (Some(s), Some(r)),
-                        Err(e) => {
-                            warn!(monitor = %monitor_id, error = %e, "Swapchain creation failed");
-                            (None, None)
-                        }
-                    };
-                    let now = Instant::now();
-                    let surf = SurfaceState {
-                        monitor_id: monitor_id.clone(),
-                        hwnd,
-                        win_w: width.max(16),
-                        win_h: height.max(16),
-                        buf_w,
-                        buf_h,
-                        swap_chain: sc,
-                        rtv,
-                        kind: WallpaperKind::Builtin,
-                        builtin: BuiltinShaderKind::Aurora,
-                        source: String::new(),
-                        fit: FitMode::Cover,
-                        speed: 1.0,
-                        muted: false,
-                        volume: 70,
-                        ken_burns: true,
-                        fps_cap: 30,
-                        resolution_scale: 100,
-                        paused: false,
-                        sim_time: 0.0,
-                        last_frame_at: now,
-                        next_frame_at: now,
-                        dirty: false,
-                        loaded: false,
-                        media_engine: None,
-                        media_notify: None,
-                        fallback_emitted: false,
-                        video_w: 0,
-                        video_h: 0,
-                        video_load_started: now,
-                        video_first_frame_rendered: false,
-                        video_frame_hint: false,
-                        video_transfer_failures: 0,
-                        last_transfer_error: None,
-                        image_srv: None,
-                        image_w: 0,
-                        image_h: 0,
-                        tel_frames: 0,
-                        tel_last_ts: now,
-                    };
-                    clear_surface_dark(&d3d, &surf);
+                    let surf = new_surface(&d3d, &monitor_id, hwnd, width, height);
                     surfaces.insert(monitor_id, surf);
-                }
-                EngineCmd::RemoveSurface { monitor_id } => {
-                    surfaces.remove(&monitor_id);
                 }
                 EngineCmd::RemoveSurfaceSync { monitor_id, ack } => {
                     surfaces.remove(&monitor_id);
@@ -1554,6 +1635,10 @@ fn render_thread_main<F>(
                 }
                 EngineCmd::SetPaused { monitor_id, paused } => {
                     if let Some(surf) = surfaces.get_mut(&monitor_id) {
+                        if surf.paused && !paused && !surf.video_first_frame_rendered {
+                            surf.video_load_started = Instant::now();
+                        }
+                        if paused { surf.transition = None; }
                         surf.paused = paused;
                         if let Some(ref engine) = surf.media_engine {
                             unsafe {
@@ -1644,7 +1729,7 @@ fn render_thread_main<F>(
 
         let now = Instant::now();
         for surf in surfaces.values_mut() {
-            if !surf.loaded {
+            if !surf.loaded || surf.fallback_emitted {
                 continue;
             }
 
@@ -1967,8 +2052,7 @@ pub fn probe_video_playback(path: &str) -> Result<serde_json::Value> {
                     }
                 }
             }
-            let tick = unsafe { engine.OnVideoStreamTick() };
-            let has_new_frame = matches!(tick, Ok(pts) if pts >= 0);
+            let has_new_frame = has_video_frame(&engine);
             let hinted = notify.first_frame_ready.swap(false, Ordering::SeqCst)
                 || notify.loaded_data.swap(false, Ordering::SeqCst)
                 || notify.can_play.swap(false, Ordering::SeqCst);
@@ -2077,6 +2161,61 @@ pub fn probe_video_playback(path: &str) -> Result<serde_json::Value> {
 mod tests {
     use super::*;
 
+    // Optional GPU integration test, run with two local videos on a desktop.
+    #[test]
+    #[ignore = "requires a Windows desktop and WALLPAPERIO_TEST_VIDEO_1 and _2"]
+    fn video_handoff_releases_texture() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_POPUP, WINDOW_EX_STYLE,
+        };
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).unwrap();
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("Video test"),
+                WS_POPUP, 0, 0, 640, 360, None, None, None, None).unwrap();
+            let d3d = init_d3d_context(true).unwrap();
+            let mut surface = new_surface(&d3d, "probe", hwnd, 640, 360);
+            for index in 1..=2 {
+                let spec = NativeLoadSpec {
+                    kind: WallpaperKind::Video,
+                    source: std::env::var(format!("WALLPAPERIO_TEST_VIDEO_{index}")).unwrap(),
+                    builtin_name: None, fit: FitMode::Cover, speed: 1.0, muted: true,
+                    volume: 0, ken_burns: false, fps_cap: 60, resolution_scale: 100,
+                };
+                apply_load(&d3d, &mut surface, spec, &|event| panic!("{event:?}"));
+                assert_eq!(surface.transition.is_some(), index == 2);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut frames = 0;
+                while Instant::now() < deadline {
+                    if render_video_frame(&d3d, &mut surface) {
+                        frames += 1;
+                        if frames == 1 && index == 2 {
+                            assert!(surface.transition.as_ref().unwrap().started.is_some());
+                        }
+                        if frames >= 3 && surface.transition.is_none() { break; }
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                assert!(frames >= 3);
+                assert!(surface.transition.is_none());
+            }
+            drop(surface);
+            drop(d3d);
+            DestroyWindow(hwnd).unwrap();
+            MFShutdown().unwrap();
+            CoUninitialize();
+        }
+    }
+
+    #[test]
+    fn video_fade_is_monotonic_and_finishes() {
+        assert_eq!(outgoing_opacity(Duration::ZERO), 1.0);
+        assert_eq!(outgoing_opacity(Duration::from_millis(225)), 0.5);
+        assert_eq!(outgoing_opacity(Duration::from_millis(450)), 0.0);
+        assert_eq!(outgoing_opacity(Duration::from_secs(10)), 0.0);
+    }
+
     #[test]
     fn test_file_path_to_mf_url_encoding() {
         assert_eq!(
@@ -2085,7 +2224,7 @@ mod tests {
         );
         assert_eq!(
             file_path_to_mf_url("C:\\Users\\Masaüstü\\my clip #1?v=2%ok.mp4"),
-            "file:///C:/Users/Masa%C3%BCst%C3%BC/my%20clip%20%231%3Fv=2%25ok.mp4"
+            "file:///C:/Users/Masaüstü/my%20clip%20%231%3Fv=2%25ok.mp4"
         );
         assert_eq!(
             file_path_to_mf_url("\\\\server\\share\\video 1.mp4"),

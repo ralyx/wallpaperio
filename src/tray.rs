@@ -1,4 +1,13 @@
-use windows::core::w;
+use crate::ipc::UiCommand;
+use windows::core::{w, HSTRING};
+use windows::Win32::UI::WindowsAndMessaging::MF_POPUP;
+
+pub struct DisplayMenu {
+    pub title: String,
+    pub actions: Vec<(String, bool, UiCommand)>,
+}
+
+pub const FIRST_ACTION: usize = 2000;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -17,6 +26,7 @@ pub const IDM_TOGGLE_PAUSE: usize = 1002;
 pub const IDM_TOGGLE_GAME_MODE: usize = 1003;
 pub const IDM_REATTACH: usize = 1005;
 pub const IDM_EXIT: usize = 1006;
+pub const IDM_COMPACT: usize = 1007;
 
 pub struct TrayIcon {
     hwnd: HWND,
@@ -60,7 +70,8 @@ impl TrayIcon {
     }
 
     pub fn show_context_menu(
-        &self,
+        hwnd: HWND,
+        displays: &[DisplayMenu],
         paused_all: bool,
         game_mode_enabled: bool,
         turkish: bool,
@@ -79,6 +90,25 @@ impl TrayIcon {
                     w!("Open Wallpaperio")
                 },
             );
+            let _ = AppendMenuW(menu, MF_STRING, IDM_COMPACT,
+                if turkish { w!("Kompakt oynatıcı") } else { w!("Compact player") });
+            let mut id = FIRST_ACTION;
+            for display in displays {
+                let Ok(sub) = CreatePopupMenu() else {
+                    let _ = DestroyMenu(menu);
+                    return None;
+                };
+                for (label, checked, _) in &display.actions {
+                    let flags = if *checked { MF_CHECKED } else { MF_STRING };
+                    let label = HSTRING::from(label.replace('&', "&&"));
+                    let _ = AppendMenuW(sub, flags, id, &label);
+                    id += 1;
+                }
+                let label = HSTRING::from(display.title.replace('&', "&&"));
+                if AppendMenuW(menu, MF_POPUP, sub.0 as usize, &label).is_err() {
+                    let _ = DestroyMenu(sub);
+                }
+            }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
                 menu,
@@ -126,14 +156,14 @@ impl TrayIcon {
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetForegroundWindow(hwnd);
             let cmd = TrackPopupMenu(
                 menu,
                 TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
                 pt.x,
                 pt.y,
                 None,
-                self.hwnd,
+                hwnd,
                 None,
             );
             let _ = DestroyMenu(menu);

@@ -8,6 +8,23 @@
 
 It ships as a **fully standalone static executable** (zero VC++ Redistributable required on clean Windows 10/11 PCs) with an **Opal "Calm Tech"** glassmorphic control panel, a custom **Horizon Frame** icon, and direct desktop rendering behind your icons on both **Windows 11 24H2/25H2+ Raised Desktop** (`WS_EX_LAYERED` child under `Progman`) and **Classic Windows 10 / 11 ≤23H2** (`WorkerW`).
 
+## Desktop builds
+
+- Windows x64 is the full application. Choose the portable executable or the optional per-user MSI. Both use the same configuration.
+- [Linux and macOS previews](platforms/README.md) are separate local-media players. Linux uses Rust with mpv on X11 or mpvpaper on wlroots. macOS uses Swift, AppKit and AVFoundation. See the platform guide for build commands and limitations.
+
+## Native Windows controls
+
+Run `.\wallpaperio.exe --compact` or select **Compact player** from the tray menu to use the native Rust/Win32 player. Select a display, choose a library item, import a file, pause all playback or skip to the next item. Closing the compact player leaves the wallpaper running. Choose **Full control panel** for all settings and playlist editing. Opening the compact player on its own does not launch WebView2. Web wallpapers and codec fallback still use it.
+
+## Playlists and transitions on Windows
+
+Select a display in **Library**, choose a wallpaper in **Playlist**, and select **Add to playlist**. Add a second item, set the interval and enable **Auto-rotate**. Use the arrows to reorder and **Next** to skip. Each display keeps its own list. Duplicate and Span have separate shared lists. Assigning an item outside the active list disables auto-rotation for that target.
+
+The Rust timer runs while the panel is closed and stops counting while the target is paused or hibernated. For Duplicate it waits while all displays are paused. Missing local files are skipped. Queue settings persist, elapsed time and the exact playhead do not. Right-click the tray icon to change wallpaper, advance a playlist or toggle rotation without opening WebView2.
+
+When switching videos within the same renderer, the outgoing frame fades over the incoming video for 450 ms. Native playback uses a short-lived GPU texture. If capture fails, switching still works without the fade. Switching between rendering backends is a cut.
+
 ## Key Features
 
 - **Hybrid Native Direct3D 11 + Media Foundation Engine (`v0.2.0`)**
@@ -45,8 +62,8 @@ It ships as a **fully standalone static executable** (zero VC++ Redistributable 
   - Per-display and master volume/mute controls integrated with Windows Volume Mixer, auto-unmute safeguards, a **Test Sound** chime button, and warnings when a video has no decodable audio track.
 - **Diagnostics, Updates & Feedback**
   - **Automatic Crash Logs**: unexpected panics and fatal errors are written as readable reports to `%LOCALAPPDATA%\Wallpaperio\crash_logs` (automatically pruned to the latest 20 logs).
-  - **In-App Updates**: checks **GitHub Releases** directly from the app to keep Wallpaperio up to date.
-  - **Feedback**: open pre-filled **GitHub Issues** directly, with optional **Direct Email & Attachment** submission when built with `FEEDBACK_FORM_ENDPOINT` (supports services such as **FormSubmit** or **Formspree**).
+  - **In-App Updates** checks GitHub Releases on panel open, caching the result for 24 hours within the process. Review or dismiss the banner. Installation requires an explicit click. Only the official portable asset with its matching SHA-256 sidecar can self-update. The checksum detects corruption and is served from the same release as the executable.
+  - **Feedback** sends reports through Formspree. Reply email and system diagnostics are optional. GitHub Issues opens a public draft for review. Use Copy Report to keep a local copy.
 - **Always-Run Mode & System Tray**
   - **Start with Windows**, **Start minimized to tray**, and **Minimize to tray on close**.
 
@@ -55,6 +72,10 @@ It ships as a **fully standalone static executable** (zero VC++ Redistributable 
 - **Live Windows Color Sync** — dynamic wallpaper color sampling to sync Windows DWM titlebars, taskbar, and accent colors (with automatic backup and restore) is planned to return in a future **Beta** release.
 
 ## Download & Run
+
+For full and compact Start menu shortcuts and a Windows uninstall entry, use `Wallpaperio-x64.msi` when available. Double-click the MSI, follow the setup wizard, and leave **Launch Wallpaperio** checked when you select **Finish**. The wizard and the full Start menu shortcut open the panel even if automatic startup is minimized. Quiet installations leave the app closed. It installs to `%LOCALAPPDATA%\\WallpaperioApp` for the current account. Disable Start with Windows and quit the tray app before uninstalling. User data stays in `%LOCALAPPDATA%\\Wallpaperio`.
+
+For portable use:
 
 1. Go to the [GitHub Releases](https://github.com/ralyx/wallpaperio/releases) page.
 2. Download `wallpaperio.exe` (and optionally `wallpaperio.exe.sha256` to verify integrity).
@@ -98,7 +119,26 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-> **Optional feedback form endpoint:** Set the `FEEDBACK_FORM_ENDPOINT` environment variable at build time (pointing to a FormSubmit or Formspree endpoint) to enable direct email & attachment submission alongside GitHub Issues.
+Run `node scripts/check-ui.mjs` for DOM IDs, renderer syntax and English/Turkish key checks. Run `./installer/build.ps1` after a release build to create the optional MSI. The script fetches a checksum-pinned portable WiX compiler into `target`. The release workflow builds all three platforms, uploads CI artifacts and publishes only on version tags.
+
+The UI interaction tests use a development-only DOM simulator. To run them without adding any runtime dependencies, use
+
+~~~powershell
+npm install --prefix target/ui-test --ignore-scripts --no-fund --no-audit jsdom@26.1.0
+node scripts/test-panel.cjs
+~~~
+
+For the optional GPU transition test, set the environment variables WALLPAPERIO_TEST_VIDEO_1 and WALLPAPERIO_TEST_VIDEO_2 to distinct absolute H.264 clip paths and run the following in a Developer PowerShell.
+
+~~~powershell
+cargo test --locked video_handoff_releases_texture -- --ignored
+~~~
+
+## Feedback configuration
+
+The default build uses the project’s public Formspree submission URL. For forks, set the build environment variable `FEEDBACK_FORM_ENDPOINT` to your own HTTPS form URL or an empty string for GitHub only. The URL is embedded in the binary. Never set it to a private key or a personal email. To set up your own destination, follow [Formspree’s form setup](https://help.formspree.io/articles/building-your-form/building-an-html-form).
+
+The form receives the message, category, app version and any optional reply email and diagnostics. Only enable `FEEDBACK_UPLOADS=1` at build time for a provider that supports [file uploads](https://help.formspree.io/articles/building-your-form/file-uploads/). Files and crash logs require explicit selection. The app requires both an HTTP success and a positive JSON acknowledgement.
 
 ## Data & Storage
 

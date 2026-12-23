@@ -204,6 +204,7 @@ fn main() {
     let manifest_path = PathBuf::from(&manifest_dir).join("app.manifest");
     println!("cargo:rerun-if-changed={}", manifest_path.display());
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/compact.rc");
 
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_env == "msvc" {
@@ -220,7 +221,7 @@ fn main() {
 
         if write_multi_size_ico(&ico_path).is_ok() {
             // Use relative filename inside OUT_DIR so rc.exe handles Unicode parent paths (e.g. "Masaüstü").
-            let rc_content = "1 ICON \"app.ico\"\r\n";
+            let rc_content = concat!("1 ICON \"app.ico\"\r\n", include_str!("assets/compact.rc"));
             if fs::write(&rc_path, rc_content).is_ok() {
                 if let Some(rc_exe) = find_rc_exe() {
                     let output = Command::new(rc_exe)

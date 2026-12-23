@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod color_sync;
+mod compact;
 mod config;
 mod crash_log;
 mod desktop_host;
@@ -10,6 +11,7 @@ mod ipc;
 mod media_server;
 mod monitors;
 mod native_renderer;
+mod playlist;
 mod startup;
 mod telemetry;
 mod tray;
@@ -78,8 +80,10 @@ const CONTROL_CLASS_NAME: PCWSTR = w!("WallpaperioControlClass");
 const WALLPAPER_CLASS_NAME: PCWSTR = w!("WallpaperioHostClass");
 
 const WM_APP_DRAIN_EVENTS: u32 = 0x8000 + 210;
+const WM_APP_COMPACT: u32 = 0x8000 + 213;
 const WM_APP_SHOW_UI: u32 = 0x8000 + 211;
 const TIMER_TELEMETRY: usize = 1;
+const TIMER_PLAYLIST: usize = 2;
 
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
@@ -134,6 +138,12 @@ struct AppState {
     native_fallback_sources: HashSet<String>,
     control_hwnd: HWND,
     control_panel: Option<WebViewPanel>,
+    compact: Option<HWND>,
+    feedback_attachment: Option<String>,
+    playlist_timer_running: bool,
+    update_checking: bool,
+    update_installing: bool,
+    last_update: Option<(std::time::Instant, ipc::UpdateCheckResult)>,
     tray: Option<TrayIcon>,
     monitors: Vec<MonitorInfoData>,
     wallpaper_hosts: Vec<WallpaperHost>,
@@ -220,6 +230,8 @@ fn main() {
 
     let args: Vec<String> = std::env::args().collect();
     let smoke_test = args.iter().any(|a| a == "--smoke-test");
+    let start_compact = args.iter().any(|a| a == "--compact");
+    let force_show = args.iter().any(|a| a == "--show");
     let start_minimized_arg = args.iter().any(|a| a == "--minimized");
 
     if let Some(pos) = args.iter().position(|a| a == "--probe-video") {
@@ -272,7 +284,7 @@ fn main() {
             if err == windows::Win32::Foundation::ERROR_ALREADY_EXISTS {
                 if let Ok(existing) = FindWindowW(CONTROL_CLASS_NAME, None) {
                     if !existing.0.is_null() {
-                        let _ = PostMessageW(Some(existing), WM_APP_SHOW_UI, WPARAM(0), LPARAM(0));
+                        let _ = PostMessageW(Some(existing), if start_compact { WM_APP_COMPACT } else { WM_APP_SHOW_UI }, WPARAM(0), LPARAM(0));
                     }
                 }
                 let _ = windows::Win32::Foundation::CloseHandle(m);
@@ -281,7 +293,7 @@ fn main() {
         }
     }
 
-    if let Err(e) = run_app(start_minimized_arg) {
+    if let Err(e) = run_app(start_minimized_arg, start_compact, force_show) {
         let log_path = crash_log::log_fatal_error("run_app", &e);
         if let Some(path) = log_path {
             error!("Wallpaperio fatal error: {e:#} (crash log written to {})", path.display());
@@ -292,7 +304,11 @@ fn main() {
     }
 }
 
-fn run_app(start_minimized_arg: bool) -> Result<()> {
+fn hide_on_start(minimized: bool, compact: bool, force_show: bool, preference: bool) -> bool {
+    compact || minimized || (preference && !force_show)
+}
+
+fn run_app(start_minimized_arg: bool, start_compact: bool, force_show: bool) -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
     }
@@ -390,6 +406,12 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
         native_fallback_sources: HashSet::new(),
         control_hwnd,
         control_panel: None,
+        compact: None,
+        feedback_attachment: None,
+        playlist_timer_running: false,
+        update_checking: false,
+        update_installing: false,
+        last_update: None,
         tray: None,
         monitors,
         wallpaper_hosts: Vec::new(),
@@ -442,7 +464,9 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
     }
 
     // Create Control Panel WebView2 on demand so starting minimized to tray uses 0 MB UI RAM.
-    let hide_on_start = start_minimized_arg || app.config.general.start_minimized;
+    let hide_on_start = hide_on_start(
+        start_minimized_arg, start_compact, force_show, app.config.general.start_minimized,
+    );
     unsafe {
         let _ = ShowWindow(control_hwnd, if hide_on_start { SW_HIDE } else { SW_SHOW });
     }
@@ -453,10 +477,17 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
         app.set_ui_visible(true);
     }
 
+    if start_compact && !start_minimized_arg { compact::show(); }
+
     // Main Win32 message loop.
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if let Some(dialog) = app.compact {
+                if windows::Win32::UI::WindowsAndMessaging::IsDialogMessageW(dialog, &msg).as_bool() {
+                    continue;
+                }
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -465,7 +496,8 @@ fn run_app(start_minimized_arg: bool) -> Result<()> {
     // Clean shutdown.
     app.gm_stop.store(true, Ordering::Relaxed);
     youtube::cancel_active_process(&app.yt_cancel_flag, &app.yt_active_pid);
-    app.wallpaper_hosts.clear();
+    if let Some(hwnd) = app.compact.take() { unsafe { let _ = DestroyWindow(hwnd); } }
+    app.destroy_wallpaper_hosts();
     app.native_engine.take();
     app.control_panel.take();
     app.env.take();
@@ -534,7 +566,7 @@ impl AppState {
                             );
                         }
                     }
-                    Err(e) => warn!("Unrecognized UI command: {e} ({msg})"),
+                    Err(e) => warn!("Unrecognized UI command: {e}"),
                 }
             },
         ) {
@@ -542,6 +574,7 @@ impl AppState {
             Err(e) => {
                 error!("Failed to initialize Control Panel WebView2: {e:#}");
                 self.last_error = Some(format!("Control Panel WebView2 error: {e}"));
+                self.release_webview_env_if_unused();
             }
         }
     }
@@ -584,14 +617,21 @@ impl AppState {
         s.session_locked = self.session_locked;
     }
 
-    fn detach_native_surfaces(&self) {
+    fn destroy_wallpaper_hosts(&mut self) {
         if let Some(ref eng) = self.native_engine {
             for h in &self.wallpaper_hosts {
                 if matches!(h.backend, WallpaperBackend::Native) {
-                    eng.remove_surface(&h.key);
+                    eng.remove_surface_sync(&h.key);
                 }
             }
         }
+        for host in std::mem::take(&mut self.wallpaper_hosts) {
+            drop(host.backend);
+            unsafe { let _ = DestroyWindow(host.hwnd); }
+        }
+        self.sync_playlist_timer();
+        self.renderer_telemetry.clear();
+        self.release_webview_env_if_unused();
     }
 
     fn create_webview_host_panel(&mut self, key: &str, hwnd: HWND) -> Result<WebViewPanel> {
@@ -622,9 +662,9 @@ impl AppState {
     }
 
     fn rebuild_wallpaper_hosts(&mut self) {
-        self.detach_native_surfaces();
-        self.wallpaper_hosts.clear();
+        self.destroy_wallpaper_hosts();
         self.monitors = enumerate_monitors();
+        self.monitor_states.retain(|id, _| self.monitors.iter().any(|m| &m.id == id));
         self.manual_paused_monitors
             .retain(|id| self.monitors.iter().any(|m| &m.id == id));
         self.sync_shared_gm();
@@ -730,6 +770,7 @@ impl AppState {
             }
         }
         self.apply_monitor_states_to_hosts();
+        self.sync_playlist_timer();
         self.release_webview_env_if_unused();
         info!(
             hosts = self.wallpaper_hosts.len(),
@@ -934,6 +975,12 @@ impl AppState {
                     }
                     Err(e) => {
                         error!("Failed to switch {host_key} to WebView2: {e:#}");
+                        // The old swapchain was already detached. Recreate a
+                        // usable native surface for subsequent assignments.
+                        if let Some(eng) = &self.native_engine {
+                            eng.attach_surface(host_key.clone(), hwnd, width, height);
+                        }
+                        self.release_webview_env_if_unused();
                         self.send_toast("error", &format!("WebView2 fallback failed: {e}"));
                         return;
                     }
@@ -941,6 +988,10 @@ impl AppState {
             }
         }
 
+        let game_muted = self.wallpaper_hosts[host_idx].last_state == PlaybackState::Muted;
+        // A load resets the renderer's audio and frame cap. Reapply Game Mode
+        // even if the desired state did not change during the switch.
+        self.wallpaper_hosts[host_idx].last_state = PlaybackState::Playing;
         let (url, builtin_name) = self.resolve_renderer_url_and_builtin(&item);
         let (muted, volume) = compute_effective_audio(
             self.config.performance.mute_all_audio,
@@ -948,6 +999,7 @@ impl AppState {
             assign.muted,
             assign.volume,
         );
+        let muted = muted || game_muted;
         let fps_cap = self.config.performance.effective_fps_cap(&host_key);
         let resolution_scale = self.config.performance.effective_resolution_scale(&host_key);
 
@@ -1069,10 +1121,12 @@ impl AppState {
                             PlaybackState::Muted => {
                                 eng.set_paused(&host.key, false);
                                 eng.set_audio(&host.key, true, 0);
+                                eng.set_fps_cap(&host.key, self.config.performance.effective_fps_cap(&host.key));
                             }
                             PlaybackState::ReducedFps => {
                                 eng.set_paused(&host.key, false);
                                 eng.set_fps_cap(&host.key, reduced_fps);
+                                eng.set_audio(&host.key, normal_muted, normal_vol);
                             }
                         }
                     }
@@ -1106,6 +1160,9 @@ impl AppState {
                         panel.set_suspended(false);
                         panel.set_low_memory_mode(false);
                         panel.set_muted(true);
+                        panel.post_json(&RendererCommand::SetFpsLimit {
+                            fps_cap: self.config.performance.effective_fps_cap(&host.key),
+                        });
                         panel.post_json(&RendererCommand::Resume);
                         panel
                             .post_json(&RendererCommand::SetAudio { muted: true, volume: 0 });
@@ -1115,6 +1172,7 @@ impl AppState {
                         panel.set_low_memory_mode(false);
                         panel.set_muted(normal_muted);
                         panel.post_json(&RendererCommand::Resume);
+                        panel.post_json(&RendererCommand::SetAudio { muted: normal_muted, volume: normal_vol });
                         panel.post_json(&RendererCommand::SetFpsLimit {
                             fps_cap: reduced_fps,
                         });
@@ -1183,6 +1241,7 @@ impl AppState {
     }
 
     fn send_state_snapshot(&self) {
+        compact::changed(self);
         let Some(cp) = &self.control_panel else {
             return;
         };
@@ -1243,6 +1302,7 @@ impl AppState {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             github_repo_url: feedback::GITHUB_REPO_URL.to_string(),
             feedback_direct_configured: feedback::is_direct_feedback_configured(),
+            feedback_uploads: feedback::uploads_enabled(),
         };
 
         let telemetry_snap = self.build_telemetry_snapshot();
@@ -1260,8 +1320,94 @@ impl AppState {
         }));
     }
 
+    fn display_menus(&self, tr: bool) -> Vec<tray::DisplayMenu> {
+        let mut displays = Vec::new();
+        for monitor in &self.monitors {
+            let key = self.target_key(&monitor.id);
+            let title = match key {
+                ALL_KEY | SPAN_KEY => if tr { "Tüm ekranlar" } else { "All displays" }.to_owned(),
+                _ => format!("{} · {}", monitor.index + 1, monitor.friendly_name),
+            };
+            let mut actions = Vec::new();
+            if let Some(p) = self.config.playlists.get(key).filter(|p| p.ids.len() >= 2) {
+                let mut toggled = p.clone();
+                toggled.enabled = !p.enabled;
+                toggled.reset();
+                actions.push((if tr { "Otomatik değiştir" } else { "Auto-rotate" }.into(), p.enabled,
+                    UiCommand::SetPlaylist { target_monitor_id: key.into(), playlist: toggled }));
+                actions.push((if tr { "Sıradaki" } else { "Next wallpaper" }.into(), false,
+                    UiCommand::NextWallpaper { target_monitor_id: key.into() }));
+            }
+            let current = self.config.assignment_for_monitor(key);
+            for item in &self.config.library {
+                actions.push((item.name.clone(), item.id == current.wallpaper_id,
+                    UiCommand::AssignWallpaper {
+                        target_monitor_id: key.into(), wallpaper_id: item.id.clone()
+                    }));
+            }
+            displays.push(tray::DisplayMenu { title, actions });
+            if self.config.monitor_layout_mode != MonitorLayoutMode::PerMonitor { break; }
+        }
+        displays
+    }
+
+    fn sync_playlist_timer(&mut self) {
+        let enabled = self.wallpaper_hosts.iter().any(|host| {
+            let key = self.target_key(&host.key);
+            self.config.playlists.get(key).is_some_and(|p| p.enabled)
+        });
+        if enabled == self.playlist_timer_running { return; }
+        unsafe {
+            if enabled {
+                self.playlist_timer_running = SetTimer(Some(self.control_hwnd), TIMER_PLAYLIST, 1000, None) != 0;
+            } else {
+                let _ = KillTimer(Some(self.control_hwnd), TIMER_PLAYLIST);
+                self.playlist_timer_running = false;
+            }
+        }
+    }
+
+    fn target_key<'a>(&self, monitor: &'a str) -> &'a str {
+        match self.config.monitor_layout_mode {
+            MonitorLayoutMode::Span => SPAN_KEY,
+            MonitorLayoutMode::Duplicate => ALL_KEY,
+            MonitorLayoutMode::PerMonitor => monitor,
+        }
+    }
+
+    fn tick_playlists(&mut self) {
+        // Duplicate has multiple surfaces but a single clock and assignment.
+        let mut targets = HashMap::new();
+        for host in &self.wallpaper_hosts {
+            let key = self.target_key(&host.key);
+            let paused = !host.ready || matches!(host.last_state, PlaybackState::Paused | PlaybackState::Hibernated);
+            *targets.entry(key.to_owned()).or_insert(true) &= paused;
+        }
+        for (key, paused) in targets {
+            if self.config.playlists.get_mut(&key).is_some_and(|p| p.tick(paused)) {
+                self.advance_playlist(&key);
+            }
+        }
+    }
+
+    fn advance_playlist(&mut self, key: &str) {
+        let Some(id) = self.config.next_wallpaper(key) else { return };
+        let mut assignment = self.config.assignment_for_monitor(key);
+        assignment.wallpaper_id = id;
+        self.config.monitor_assignments.insert(key.to_owned(), assignment.clone());
+        if let Some(p) = self.config.playlists.get_mut(key) { p.reset(); }
+        self.push_wallpaper_for_target(key);
+        compact::changed(self);
+        if let Some(cp) = &self.control_panel {
+            cp.post_json(&serde_json::json!({
+                "event": "playlist_advanced", "key": key, "assignment": assignment,
+            }));
+        }
+    }
+
     fn save_config(&mut self) {
         self.config.sanitize();
+        self.sync_playlist_timer();
         if let Err(e) = self.config.save() {
             warn!("Failed to save config: {e}");
             self.last_error = Some(format!("Config save failed: {e}"));
@@ -1363,6 +1509,7 @@ impl AppState {
                             };
                             let entry = self.config.monitor_assignments.entry(key.clone()).or_default();
                             entry.wallpaper_id = new_id.clone();
+                            if let Some(p) = self.config.playlists.get_mut(&key) { p.enabled = false; }
                             assigned_key = Some(key);
                         }
 
@@ -1422,30 +1569,15 @@ impl AppState {
                             "needs_setup": outcome.needs_setup,
                         }));
                     }
-                    self.send_toast(
-                        if outcome.ok {
-                            "success"
-                        } else if outcome.needs_setup {
-                            "warning"
-                        } else {
-                            "error"
-                        },
-                        &outcome.message,
-                    );
                 }
                 AppEvent::UpdateCheckResult(result) => {
+                    self.update_checking = false;
+                    self.last_update = Some((std::time::Instant::now(), result.clone()));
                     if let Some(cp) = &self.control_panel {
                         cp.post_json(&serde_json::json!({
                             "event": "update_check_result",
                             "result": result,
                         }));
-                    }
-                    if result.update_available {
-                        let ver = result
-                            .latest_version
-                            .clone()
-                            .unwrap_or_else(|| "new version".to_string());
-                        self.send_toast("success", &format!("Update available: {ver}"));
                     }
                 }
                 AppEvent::UpdateInstallStatus {
@@ -1454,6 +1586,7 @@ impl AppState {
                     ok,
                     should_quit,
                 } => {
+                    self.update_installing = ok;
                     if let Some(cp) = &self.control_panel {
                         cp.post_json(&serde_json::json!({
                             "event": "update_install_status",
@@ -1488,6 +1621,9 @@ impl AppState {
                         reason,
                     } => {
                         warn!(monitor = %monitor_id, %source, %reason, "Switching monitor to WebView2 fallback");
+                        if self.config.wallpaper_for_monitor(&monitor_id).1.source != source {
+                            continue;
+                        }
                         self.native_fallback_sources.insert(source);
                         if let Some(idx) = self.wallpaper_hosts.iter().position(|h| h.key == monitor_id) {
                             self.push_wallpaper_to_host(idx);
@@ -1590,6 +1726,13 @@ impl AppState {
             UiCommand::RequestState => {
                 self.running_processes = list_running_processes();
                 self.send_state_snapshot();
+                if self.last_update.as_ref().is_none_or(|(when, _)| when.elapsed().as_secs() >= 86400) {
+                    self.handle_ui_command(UiCommand::CheckForUpdates);
+                } else if let (Some(panel), Some((_, result))) = (&self.control_panel, &self.last_update) {
+                    panel.post_json(&serde_json::json!({
+                        "event": "update_check_result", "result": result,
+                    }));
+                }
             }
             UiCommand::PickMediaFile => {
                 if let Some(path) = pick_wallpaper_file(self.control_hwnd) {
@@ -1619,32 +1762,53 @@ impl AppState {
                         }
                     }
                 }
+                let affected: Vec<_> = self.wallpaper_hosts.iter().enumerate()
+                    .filter(|(_, host)| self.config.assignment_for_monitor(&host.key).wallpaper_id == id)
+                    .map(|(index, _)| index).collect();
                 for assign in self.config.monitor_assignments.values_mut() {
                     if assign.wallpaper_id == id {
                         assign.wallpaper_id = "builtin-aurora".to_string();
                     }
                 }
                 self.save_config();
-                self.push_wallpaper_to_all_hosts();
+                for index in affected { self.push_wallpaper_to_host(index); }
+                self.apply_monitor_states_to_hosts();
                 telemetry::trim_process_tree_working_sets();
                 self.send_toast("info", "Wallpaper removed from library.");
                 self.send_state_snapshot();
+            }
+            UiCommand::SetPlaylist { target_monitor_id, playlist } => {
+                let key = self.target_key(&target_monitor_id).to_owned();
+                self.config.playlists.insert(key.clone(), playlist);
+                self.config.sanitize();
+                if let Some(p) = self.config.playlists.get(&key) {
+                    let current = self.config.assignment_for_monitor(&key).wallpaper_id;
+                    if p.enabled && !p.ids.contains(&current) {
+                        self.advance_playlist(&key);
+                    }
+                }
+                self.save_config();
+                self.send_state_snapshot();
+            }
+            UiCommand::NextWallpaper { target_monitor_id } => {
+                self.advance_playlist(self.target_key(&target_monitor_id));
             }
             UiCommand::AssignWallpaper {
                 target_monitor_id,
                 wallpaper_id,
             } => {
-                let key = match self.config.monitor_layout_mode {
-                    MonitorLayoutMode::Span => SPAN_KEY.to_string(),
-                    MonitorLayoutMode::Duplicate => ALL_KEY.to_string(),
-                    MonitorLayoutMode::PerMonitor => target_monitor_id,
-                };
+                if self.config.find_wallpaper(&wallpaper_id).is_none() { return; }
+                let key = self.target_key(&target_monitor_id).to_owned();
                 let entry = self
                     .config
                     .monitor_assignments
                     .entry(key.clone())
                     .or_default();
                 entry.wallpaper_id = wallpaper_id;
+                if let Some(p) = self.config.playlists.get_mut(&key) {
+                    p.reset();
+                    p.enabled &= p.ids.contains(&entry.wallpaper_id);
+                }
                 self.save_config();
                 self.push_wallpaper_for_target(&key);
                 self.last_applied_rgb = None;
@@ -1697,6 +1861,7 @@ impl AppState {
                         {
                             continue;
                         }
+                        let muted = muted || host.last_state == PlaybackState::Muted;
                         match &host.backend {
                             WallpaperBackend::Native => {
                                 if let Some(ref eng) = self.native_engine {
@@ -2201,7 +2366,9 @@ impl AppState {
                 }
             }
             UiCommand::PickFeedbackAttachment => {
+                if !feedback::uploads_enabled() { return; }
                 if let Some(path) = startup::pick_attachment_file(self.control_hwnd) {
+                    self.feedback_attachment = Some(path.clone());
                     let p = Path::new(&path);
                     let name = p
                         .file_name()
@@ -2258,6 +2425,10 @@ impl AppState {
                 attachment_path,
                 attach_latest_crash,
             } => {
+                if attachment_path.is_some() && attachment_path != self.feedback_attachment {
+                    self.send_toast("error", "Please select the file again.");
+                    return;
+                }
                 let tx = self.event_tx.clone();
                 let hwnd_raw = self.control_hwnd.0 as isize;
                 std::thread::spawn(move || {
@@ -2286,6 +2457,8 @@ impl AppState {
                 });
             }
             UiCommand::CheckForUpdates => {
+                if self.update_checking || self.update_installing { return; }
+                self.update_checking = true;
                 let tx = self.event_tx.clone();
                 let hwnd_raw = self.control_hwnd.0 as isize;
                 std::thread::spawn(move || {
@@ -2305,6 +2478,18 @@ impl AppState {
                 download_url,
                 tag_name,
             } => {
+                if self.update_installing { return; }
+                if !self.last_update.as_ref().is_some_and(|(_, result)| {
+                    result.update_available && result.download_url.as_ref() == Some(&download_url)
+                        && result.latest_version.as_ref() == Some(&tag_name)
+                }) {
+                    if let Some(cp) = &self.control_panel {
+                        cp.post_json(&serde_json::json!({"event":"update_install_status",
+                            "stage":"error", "ok":false, "message":"Check for updates again."}));
+                    }
+                    return;
+                }
+                self.update_installing = true;
                 let tx = self.event_tx.clone();
                 let hwnd_raw = self.control_hwnd.0 as isize;
                 let notify = move |stage: &str, message: String, ok: bool, should_quit: bool| {
@@ -2434,6 +2619,7 @@ impl AppState {
                 assign.muted,
                 assign.volume,
             );
+            let muted = muted || host.last_state == PlaybackState::Muted;
             match &host.backend {
                 WallpaperBackend::Native => {
                     if let Some(ref eng) = self.native_engine {
@@ -2655,6 +2841,8 @@ unsafe extern "system" fn control_wnd_proc(
         WM_TIMER => {
             if wparam.0 == TIMER_TELEMETRY {
                 with_app(|app| app.send_telemetry_update());
+            } else if wparam.0 == TIMER_PLAYLIST {
+                with_app(|app| app.tick_playlists());
             }
             LRESULT(0)
         }
@@ -2673,6 +2861,7 @@ unsafe extern "system" fn control_wnd_proc(
                 let _ = ShowWindow(hwnd, SW_HIDE);
                 with_app(|app| {
                     // Destroy Control Panel WebView2 while hidden in tray so UI uses 0 MB RAM.
+                    app.feedback_attachment = None;
                     app.control_panel.take();
                     app.release_webview_env_if_unused();
                     app.set_ui_visible(false);
@@ -2691,6 +2880,7 @@ unsafe extern "system" fn control_wnd_proc(
             with_app(|app| app.drain_events());
             LRESULT(0)
         }
+        WM_APP_COMPACT => { compact::show(); LRESULT(0) }
         WM_APP_SHOW_UI => {
             restore_control_panel(hwnd);
             LRESULT(0)
@@ -2727,18 +2917,24 @@ unsafe extern "system" fn control_wnd_proc(
                     restore_control_panel(hwnd);
                 }
                 WM_RBUTTONUP => {
-                    let mut chosen = None;
+                    // TrackPopupMenu pumps messages. Keep a snapshot rather than
+                    // borrowing AppState across nested timer and renderer callbacks.
+                    let mut menu = None;
                     with_app(|app| {
-                        if let Some(tray) = &app.tray {
-                            chosen = tray.show_context_menu(
-                                app.is_all_manually_paused(),
-                                app.config.game_mode.enabled,
-                                app.config.general.language.eq_ignore_ascii_case("tr"),
-                            );
-                        }
+                        let tr = app.config.general.language == "tr";
+                        menu = Some((app.display_menus(tr), app.is_all_manually_paused(),
+                            app.config.game_mode.enabled, tr));
                     });
-                    if let Some(id) = chosen {
+                    let Some((displays, paused, game, tr)) = menu else { return LRESULT(0) };
+                    if let Some(id) = TrayIcon::show_context_menu(hwnd, &displays, paused, game, tr) {
                         match id {
+                            tray::FIRST_ACTION.. => {
+                                let mut actions = displays.into_iter().flat_map(|d| d.actions);
+                                if let Some((_, _, cmd)) = actions.nth(id - tray::FIRST_ACTION) {
+                                    with_app(|app| app.handle_ui_command(cmd));
+                                }
+                            }
+                            tray::IDM_COMPACT => compact::show(),
                             IDM_OPEN_UI => {
                                 restore_control_panel(hwnd);
                             }
@@ -2829,6 +3025,14 @@ unsafe extern "system" fn wallpaper_wnd_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_panel_launch_overrides_startup_preference() {
+        assert!(!hide_on_start(false, false, true, true));
+        assert!(hide_on_start(false, false, false, true));
+        assert!(hide_on_start(false, true, false, false));
+        assert!(hide_on_start(true, false, false, false));
+    }
 
     #[test]
     fn effective_audio_respects_mute_and_volume() {

@@ -7,6 +7,25 @@
 
   const I18N = {
     en: {
+      "pl.title": "Playlist",
+      "pl.empty": "Add at least two wallpapers for this display to start rotating.",
+      "pl.summary": "{n} wallpapers · Pauses with playback",
+      "pl.rotate": "Auto-rotate",
+      "pl.next": "Next",
+      "pl.add": "Add to playlist",
+      "pl.every": "Change every",
+      "pl.pick": "Choose wallpaper",
+      "pl.full": "All wallpapers added",
+      "pl.up": "Move up",
+      "pl.down": "Move down",
+      "pl.remove": "Remove from playlist",
+      "pl.sec": "{n} sec",
+      "pl.min": "{n} min",
+      "upd.review": "Review update",
+      "upd.later": "Later",
+      "upd.banner": "Wallpaperio {version} is available",
+      "fb.notice": "Your report goes to the Wallpaperio team through Formspree.",
+      "fb.public": "GitHub issues are public. Review the draft before posting.",
       "app.doc_title": "Wallpaperio — Control Panel",
       "brand.sub": "Win 11 Engine",
       "aria.primary_nav": "Primary navigation",
@@ -358,12 +377,12 @@
       "upd.available_manual": "Update available: {latest} (installed: {cur}). Download from GitHub Releases.",
       "upd.up_to_date": "You're up to date ({cur}).",
       "fb.card_title": "Feedback",
-      "fb.card_badge": "GitHub & Email",
-      "fb.card_desc": "Report bugs, request features, or share performance notes via GitHub Issues or direct email.",
+      "fb.card_badge": "GitHub & Formspree",
+      "fb.card_desc": "Report bugs, request features, or share performance notes via GitHub Issues or the feedback form.",
       "fb.badge_github": "GitHub Issues",
-      "fb.badge_email": "Direct Email",
+      "fb.badge_email": "Formspree",
       "fb.mode_github": "GitHub Issue",
-      "fb.mode_email": "Direct Email",
+      "fb.mode_email": "Direct feedback",
       "fb.category": "Category",
       "fb.cat_bug": "Bug",
       "fb.cat_feature": "Feature",
@@ -384,7 +403,7 @@
       "fb.include_crash": "Include latest crash log snippet",
       "fb.copy_report": "Copy Report",
       "fb.submit_github": "Open GitHub Issue",
-      "fb.submit_email": "Send Email",
+      "fb.submit_email": "Send feedback",
       "fb.sending": "Sending…",
       "fb.unconfigured": "Direct email submission isn't configured on this build yet. Use GitHub Issue or Copy Report instead.",
       "fb.sent_ok": "Feedback sent. Thank you!",
@@ -402,6 +421,25 @@
       "exit.confirm": "Exit Completely",
     },
     tr: {
+      "pl.title": "Oynatma listesi",
+      "pl.empty": "Bu ekranda otomatik geçiş için en az iki duvar kâğıdı ekleyin.",
+      "pl.summary": "{n} duvar kâğıdı · Oynatma durduğunda geçişler de durur",
+      "pl.rotate": "Otomatik değiştir",
+      "pl.next": "Sıradaki",
+      "pl.add": "Listeye ekle",
+      "pl.every": "Geçiş aralığı",
+      "pl.pick": "Duvar kâğıdı seçin",
+      "pl.full": "Tümü eklendi",
+      "pl.up": "Yukarı taşı",
+      "pl.down": "Aşağı taşı",
+      "pl.remove": "Listeden çıkar",
+      "pl.sec": "{n} sn",
+      "pl.min": "{n} dk",
+      "upd.review": "Güncellemeyi incele",
+      "upd.later": "Daha sonra",
+      "upd.banner": "Wallpaperio {version} çıktı",
+      "fb.notice": "Bildiriminiz Formspree üzerinden Wallpaperio ekibine iletilir.",
+      "fb.public": "GitHub bildirimleri herkese açıktır. Göndermeden önce taslağı kontrol edin.",
       "app.doc_title": "Wallpaperio — Kontrol Paneli",
       "brand.sub": "Win 11 Motoru",
       "aria.primary_nav": "Ana gezinme",
@@ -753,12 +791,12 @@
       "upd.available_manual": "Yeni sürüm mevcut: {latest} (kurulu: {cur}). GitHub Releases'ten indirin.",
       "upd.up_to_date": "Güncelsiniz ({cur}).",
       "fb.card_title": "Geri Bildirim",
-      "fb.card_badge": "GitHub ve E-posta",
-      "fb.card_desc": "GitHub Issues veya doğrudan e-posta ile hata bildirin, özellik önerin veya performans notlarınızı paylaşın.",
+      "fb.card_badge": "GitHub ve Formspree",
+      "fb.card_desc": "GitHub Issues veya geri bildirim formuyla hata bildirin, özellik önerin veya performans notlarınızı paylaşın.",
       "fb.badge_github": "GitHub Issues",
-      "fb.badge_email": "Doğrudan E-posta",
+      "fb.badge_email": "Formspree",
       "fb.mode_github": "GitHub Issue",
-      "fb.mode_email": "Doğrudan E-posta",
+      "fb.mode_email": "Doğrudan geri bildirim",
       "fb.category": "Kategori",
       "fb.cat_bug": "Hata",
       "fb.cat_feature": "Özellik",
@@ -779,7 +817,7 @@
       "fb.include_crash": "En son çökme günlüğü kesitini ekle",
       "fb.copy_report": "Raporu Kopyala",
       "fb.submit_github": "GitHub Issue Aç",
-      "fb.submit_email": "E-posta Gönder",
+      "fb.submit_email": "Geri bildirim gönder",
       "fb.sending": "Gönderiliyor…",
       "fb.unconfigured": "Bu derlemede doğrudan e-posta gönderimi henüz yapılandırılmadı. Bunun yerine GitHub Issue veya Raporu Kopyala seçeneğini kullanın.",
       "fb.sent_ok": "Geri bildirim gönderildi. Teşekkürler!",
@@ -928,7 +966,8 @@
       message: "",
       wallpaper_id: null,
     },
-    feedbackMode: "github",
+    feedbackMode: null,
+    dismissedVersion: null,
     feedbackAttachment: null,
     feedbackSending: false,
     feedbackStatus: null,
@@ -1608,12 +1647,73 @@
     }
   }
 
+  function renderPlaylist(targetId, library, activeId) {
+    const queue = appState.config?.playlists?.[targetId] || { ids: [], enabled: false, interval_secs: 300 };
+    const ids = [...queue.ids];
+    const save = (changes) => sendCommand({
+      cmd: "set_playlist", target_monitor_id: targetId, playlist: { ...queue, ...changes }
+    });
+    const picker = $("playlist-picker");
+    const selected = picker.value;
+    const remaining = library.filter(item => !ids.includes(item.id));
+    picker.replaceChildren(...remaining.map(item => new Option(item.name, item.id)));
+    if (remaining.some(item => item.id === selected)) picker.value = selected;
+    if (!remaining.length) picker.add(new Option(t("pl.full"), ""));
+    picker.disabled = $("playlist-add").disabled = !remaining.length;
+    $("playlist-add").onclick = () => save({ ids: [...ids, picker.value] });
+    $("playlist-summary").textContent = ids.length < 2 ? t("pl.empty") : t("pl.summary", { n: ids.length });
+    const toggle = $("playlist-enabled");
+    toggle.checked = queue.enabled;
+    toggle.disabled = $("playlist-next").disabled = ids.length < 2;
+    toggle.onchange = () => save({ enabled: toggle.checked });
+    $("playlist-next").onclick = () => sendCommand({ cmd: "next_wallpaper", target_monitor_id: targetId });
+
+    const interval = $("playlist-interval");
+    const times = new Set([10, 30, 60, 300, 900, 1800, 3600, queue.interval_secs]);
+    interval.replaceChildren(...[...times].sort((a, b) => a - b).map(seconds => new Option(
+      seconds % 60 ? t("pl.sec", { n: seconds }) : t("pl.min", { n: seconds / 60 }), seconds
+    )));
+    interval.value = String(queue.interval_secs);
+    interval.onchange = () => save({ interval_secs: Number(interval.value) });
+
+    const list = $("playlist-items");
+    const offset = list.scrollTop;
+    list.replaceChildren();
+    ids.forEach((id, i) => {
+      const row = document.createElement("li");
+      const name = library.find(item => item.id === id)?.name || id;
+      if (id === activeId) row.setAttribute("aria-current", "true");
+      const label = document.createElement("span");
+      label.className = "truncate";
+      label.textContent = (i + 1) + ". " + name;
+      row.append(label);
+      for (const [symbol, title, delta] of [["↑", "pl.up", -1], ["↓", "pl.down", 1], ["×", "pl.remove", 0]]) {
+        const button = document.createElement("button");
+        button.className = "btn btn-sm btn-secondary";
+        button.textContent = symbol;
+        button.title = t(title);
+        button.setAttribute("aria-label", t(title) + " · " + name);
+        button.disabled = i + delta < 0 || i + delta >= ids.length;
+        button.onclick = () => {
+          const next = [...ids];
+          next.splice(i, 1);
+          if (delta) next.splice(i + delta, 0, id);
+          save({ ids: next });
+        };
+        row.append(button);
+      }
+      list.append(row);
+    });
+    list.scrollTop = offset;
+  }
+
   function renderLibraryGrid() {
     const grid = $("wallpaper-grid");
     const items = (appState.config && appState.config.library) || [];
     const activeWpId = currentAssignment().wallpaper_id;
     const targetId = activeTargetMonitorId();
 
+    renderPlaylist(targetId, items, activeWpId);
     $("library-count").textContent = t(
       items.length === 1 ? "lib.count_one" : "lib.count_other",
       { n: items.length }
@@ -2222,7 +2322,7 @@
   }
 
   function formatVersionTag(version) {
-    const raw = String(version || "0.2.1").trim();
+    const raw = String(version || "0.2.2").trim();
     return raw.startsWith("v") || raw.startsWith("V") ? `v${raw.slice(1)}` : `v${raw}`;
   }
 
@@ -2230,7 +2330,7 @@
     const d = appState.diagnostics || {};
     const t = appState.telemetry || {};
     const mem = t.memory || {};
-    const version = formatVersionTag(d.app_version || "0.2.1");
+    const version = formatVersionTag(d.app_version || "0.2.2");
     const pwr = d.power_on_battery ? "On Battery" : "AC Power";
     const powerStr = d.power_saver_active ? `${pwr} · Power Saver` : pwr;
     const sessionStr = d.session_locked ? "Locked / RDP" : "Active Desktop";
@@ -2255,6 +2355,9 @@
   }
 
   function renderFeedbackMode() {
+    if ((!appState.feedbackMode || !appState.diagnostics?.feedback_direct_configured) && appState.diagnostics) {
+      appState.feedbackMode = appState.diagnostics.feedback_direct_configured ? "email" : "github";
+    }
     const mode = appState.feedbackMode === "email" ? "email" : "github";
     const isGithub = mode === "github";
     const d = appState.diagnostics || {};
@@ -2262,6 +2365,8 @@
     const directConfigured = Boolean(d.feedback_direct_configured);
 
     document.querySelectorAll("#fb-mode-group .seg-btn").forEach((btn) => {
+      btn.hidden = btn.dataset.mode === "email" && !directConfigured;
+      btn.disabled = appState.feedbackSending;
       btn.classList.toggle("active", btn.dataset.mode === mode);
     });
 
@@ -2283,7 +2388,10 @@
       if (crashSnippetChk && !hasCrashLogs) crashSnippetChk.checked = false;
     }
 
+    $("fb-upload-fields").hidden = !d.feedback_uploads;
+    $("fb-message").disabled = appState.feedbackSending;
     const attachCrashWrap = $("fb-attach-crash-wrap");
+    attachCrashWrap.hidden = !d.feedback_uploads;
     const attachCrashChk = $("fb-attach-crash");
     if (attachCrashChk && attachCrashWrap) {
       attachCrashChk.disabled = !hasCrashLogs;
@@ -2346,7 +2454,7 @@
 
   function renderUpdates() {
     const d = appState.diagnostics || {};
-    const curVer = formatVersionTag(d.app_version || "0.2.1");
+    const curVer = formatVersionTag(d.app_version || "0.2.2");
     const sideVer = $("sidebar-version");
     const updVer = $("upd-current-version");
     if (sideVer) sideVer.textContent = curVer;
@@ -2357,6 +2465,10 @@
     const btnCheck = $("btn-check-updates");
     const btnInstall = $("btn-install-update");
     const r = appState.updateResult;
+    $("update-banner").hidden = !r?.update_available || appState.updateInstalling ||
+      appState.dismissedVersion === r.latest_version;
+    $("banner-version").textContent = r?.update_available
+      ? t("upd.banner", { version: formatVersionTag(r.latest_version) }) : "";
 
     if (btnCheck) {
       btnCheck.disabled = Boolean(appState.updateChecking || appState.updateInstalling);
@@ -2408,7 +2520,7 @@
       return;
     } else if (r.update_available) {
       const latestTag = formatVersionTag(r.latest_version || "");
-      const displayCur = formatVersionTag(r.current_version || d.app_version || "0.2.1");
+      const displayCur = formatVersionTag(r.current_version || d.app_version || "0.2.2");
       if (statusEl) {
         statusEl.textContent = r.download_url
           ? t("upd.available", { latest: latestTag, cur: displayCur })
@@ -2426,7 +2538,7 @@
       }
       return;
     } else {
-      const displayCur = formatVersionTag(r.current_version || d.app_version || "0.2.1");
+      const displayCur = formatVersionTag(r.current_version || d.app_version || "0.2.2");
       if (statusEl) {
         statusEl.textContent = t("upd.up_to_date", { cur: displayCur });
         statusEl.classList.add("is-success");
@@ -3061,6 +3173,15 @@
     $("btn-gen-appdata").addEventListener("click", () => sendCommand({ cmd: "open_app_data_folder" }));
     $("btn-gen-crash-logs").addEventListener("click", () => sendCommand({ cmd: "open_crash_logs_folder" }));
 
+    $("banner-review").addEventListener("click", () => {
+      switchTab("general");
+      $("upd-current-version").closest(".card").scrollIntoView({ block: "center" });
+    });
+    $("banner-dismiss").addEventListener("click", () => {
+      appState.dismissedVersion = appState.updateResult?.latest_version;
+      renderUpdates();
+    });
+
     // Updates & GitHub card.
     $("btn-check-updates").addEventListener("click", () => {
       appState.updateChecking = true;
@@ -3188,7 +3309,7 @@
       const category = activeCatBtn ? activeCatBtn.dataset.category : "Bug";
       const message = $("fb-message").value.trim();
       const includeDiag = $("fb-include-diag").checked;
-      const version = formatVersionTag((appState.diagnostics && appState.diagnostics.app_version) || "0.2.1");
+      const version = formatVersionTag((appState.diagnostics && appState.diagnostics.app_version) || "0.2.2");
 
       const lines = [
         `## Wallpaperio Feedback`,
@@ -3241,6 +3362,20 @@
     if (!msg || typeof msg !== "object") return;
 
     switch (msg.event) {
+      case "playlist_advanced":
+        if (appState.config) {
+          appState.config.monitor_assignments[msg.key] = msg.assignment;
+          for (const monitor of appState.monitors) {
+            if (msg.key === ALL_KEY || msg.key === SPAN_KEY || msg.key === monitor.id) {
+              monitor.assignment = msg.assignment;
+            }
+          }
+          renderMonitorMap();
+          renderSelectedMonitorOptions();
+          renderLibraryGrid();
+        }
+        break;
+
       case "state_snapshot":
         appState.connected = true;
         if (msg.config) appState.config = msg.config;
@@ -3336,9 +3471,12 @@
       case "feedback_send_result":
         appState.feedbackSending = false;
         if (msg.ok) {
-          const okText = msg.message || t("fb.sent_ok");
+          const okText = t("fb.sent_ok");
           appState.feedbackStatus = { level: "success", text: okText };
           $("fb-message").value = "";
+          $("fb-email").value = "";
+          $("fb-include-diag").checked = false;
+          $("fb-attach-crash").checked = false;
           appState.feedbackAttachment = null;
           showToast(okText, "success");
         } else if (msg.needs_setup) {
@@ -3349,7 +3487,7 @@
         } else {
           appState.feedbackStatus = {
             level: "error",
-            text: msg.message || t("fb.send_failed"),
+            text: currentLang() === "tr" ? t("fb.send_failed") : msg.message || t("fb.send_failed"),
           };
         }
         renderFeedbackMode();
